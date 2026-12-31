@@ -14,23 +14,23 @@
 #   python train.py --model tgn --graph graph_poc.pt --epochs 80
 
 import argparse
-import math
 import csv
+import math
 from pathlib import Path
 
+import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch_geometric.data import HeteroData
-from torch_geometric.nn import HeteroConv, GATConv, HGTConv, Linear
-from torch_geometric.transforms import ToUndirected
 from sklearn.model_selection import train_test_split
-import numpy as np
-
+from torch_geometric.data import HeteroData
+from torch_geometric.nn import GATConv, HeteroConv, HGTConv
+from torch_geometric.transforms import ToUndirected
 
 # ======================================================================
 #  Modelo 1: GAT (Graph Attention Network heterogenea)
 # ======================================================================
+
 
 class FlightDelayGAT(nn.Module):
     """
@@ -82,8 +82,9 @@ class FlightDelayGAT(nn.Module):
     def forward(self, x_dict, edge_index_dict):
         x_dict = self.conv1(x_dict, edge_index_dict)
         x_dict = {k: F.elu(v) for k, v in x_dict.items()}
-        x_dict = {k: F.dropout(v, p=self.dropout, training=self.training)
-                  for k, v in x_dict.items()}
+        x_dict = {
+            k: F.dropout(v, p=self.dropout, training=self.training) for k, v in x_dict.items()
+        }
 
         x_dict = self.conv2(x_dict, edge_index_dict)
         x_dict = {k: F.elu(v) for k, v in x_dict.items()}
@@ -95,6 +96,7 @@ class FlightDelayGAT(nn.Module):
 # ======================================================================
 #  Modelo 2: HGT (Heterogeneous Graph Transformer)
 # ======================================================================
+
 
 class FlightDelayHGT(nn.Module):
     """
@@ -140,8 +142,9 @@ class FlightDelayHGT(nn.Module):
         # Camada 1
         x_dict = self.conv1(x_dict, edge_index_dict)
         x_dict = {k: F.elu(v) for k, v in x_dict.items()}
-        x_dict = {k: F.dropout(v, p=self.dropout, training=self.training)
-                  for k, v in x_dict.items()}
+        x_dict = {
+            k: F.dropout(v, p=self.dropout, training=self.training) for k, v in x_dict.items()
+        }
 
         # Camada 2
         x_dict = self.conv2(x_dict, edge_index_dict)
@@ -154,6 +157,7 @@ class FlightDelayHGT(nn.Module):
 # ======================================================================
 #  Modelo 3: TGN-like (Temporal Graph Network adaptado)
 # ======================================================================
+
 
 class FlightDelayTGN(nn.Module):
     """
@@ -241,7 +245,7 @@ class FlightDelayTGN(nn.Module):
 
         # Monta grafo de adjacencia
         adj = {}
-        for s, d in zip(src, dst):
+        for s, d in zip(src, dst, strict=False):
             adj.setdefault(int(s), []).append(int(d))
 
         # BFS a partir das raizes para ordem topologica
@@ -291,7 +295,7 @@ class FlightDelayTGN(nn.Module):
         if next_leg_key is not None and edge_index_dict[next_leg_key].shape[1] > 0:
             ei = edge_index_dict[next_leg_key]
             src, dst = ei[0], ei[1]
-            for s, d in zip(src.tolist(), dst.tolist()):
+            for s, d in zip(src.tolist(), dst.tolist(), strict=False):
                 predecessor[d] = s
 
         # Propaga memoria na ordem topologica (sem operacoes in-place)
@@ -300,9 +304,7 @@ class FlightDelayTGN(nn.Module):
         for node in self._topo_order:
             pred = predecessor.get(node)
             h_prev = mem_list[pred] if pred is not None else zero_h
-            mem_list[node] = self.memory_gru(
-                flight_h[node].unsqueeze(0), h_prev
-            )  # [1, hidden]
+            mem_list[node] = self.memory_gru(flight_h[node].unsqueeze(0), h_prev)  # [1, hidden]
 
         memory = torch.cat(mem_list, dim=0)  # [N, hidden]
 
@@ -344,11 +346,10 @@ def build_model(name, metadata, in_channels_dict, hidden, heads, dropout):
 #  Splits de treino / val / teste
 # ======================================================================
 
+
 def make_masks(n, val_ratio=0.15, test_ratio=0.15, seed=42):
     idx = np.arange(n)
-    idx_train, idx_tmp = train_test_split(
-        idx, test_size=val_ratio + test_ratio, random_state=seed
-    )
+    idx_train, idx_tmp = train_test_split(idx, test_size=val_ratio + test_ratio, random_state=seed)
     idx_val, idx_test = train_test_split(
         idx_tmp,
         test_size=test_ratio / (val_ratio + test_ratio),
@@ -367,6 +368,7 @@ def make_masks(n, val_ratio=0.15, test_ratio=0.15, seed=42):
 #  Loop de treino
 # ======================================================================
 
+
 def train_epoch(model, data, optimizer, mask):
     model.train()
     optimizer.zero_grad()
@@ -383,16 +385,16 @@ def evaluate(model, data, mask):
     """Retorna (MSE_normalizado, MAE_minutos, RMSE_minutos)."""
     model.eval()
     pred_norm = model(data.x_dict, data.edge_index_dict)[mask]
-    y_norm    = data["flight"].y[mask]
+    y_norm = data["flight"].y[mask]
 
     mse_norm = F.mse_loss(pred_norm, y_norm).item()
 
     y_mean = data["flight"].y_mean
-    y_std  = data["flight"].y_std
+    y_std = data["flight"].y_std
     pred_min = pred_norm * y_std + y_mean
-    y_min    = y_norm    * y_std + y_mean
+    y_min = y_norm * y_std + y_mean
 
-    mae  = (pred_min - y_min).abs().mean().item()
+    mae = (pred_min - y_min).abs().mean().item()
     rmse = math.sqrt(((pred_min - y_min) ** 2).mean().item())
     return mse_norm, mae, rmse
 
@@ -400,6 +402,7 @@ def evaluate(model, data, mask):
 # ======================================================================
 #  Main
 # ======================================================================
+
 
 def main(args):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -431,6 +434,7 @@ def main(args):
         # Split dos novos em treino (85%) e val (15%)
         new_indices = new_mask.nonzero(as_tuple=True)[0].cpu().numpy()
         from sklearn.model_selection import train_test_split as tts
+
         idx_train, idx_val = tts(new_indices, test_size=0.15, random_state=42)
 
         train_mask = torch.zeros(n_flights, dtype=torch.bool)
@@ -443,11 +447,10 @@ def main(args):
         train_mask, val_mask, test_mask = make_masks(n_flights)
 
     data["flight"].train_mask = train_mask.to(device)
-    data["flight"].val_mask   = val_mask.to(device)
-    data["flight"].test_mask  = test_mask.to(device)
+    data["flight"].val_mask = val_mask.to(device)
+    data["flight"].test_mask = test_mask.to(device)
 
-    print(f"  Split - treino: {train_mask.sum()}  val: {val_mask.sum()}  "
-          f"teste: {test_mask.sum()}")
+    print(f"  Split - treino: {train_mask.sum()}  val: {val_mask.sum()}  teste: {test_mask.sum()}")
 
     # -- Modelo
     in_channels_dict = {nt: data[nt].x.shape[1] for nt in data.node_types}
@@ -475,9 +478,7 @@ def main(args):
         model.load_state_dict(torch.load(args.finetune, map_location=device, weights_only=True))
         print(f"  Pesos carregados. Fine-tuning com lr={args.lr}")
 
-    optimizer = torch.optim.Adam(
-        model.parameters(), lr=args.lr, weight_decay=args.wd
-    )
+    optimizer = torch.optim.Adam(model.parameters(), lr=args.lr, weight_decay=args.wd)
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(
         optimizer, mode="min", factor=0.5, patience=10
     )
@@ -489,8 +490,8 @@ def main(args):
     print("-" * len(header))
 
     best_val_mae = float("inf")
-    best_epoch   = 0
-    results      = []
+    best_epoch = 0
+    results = []
 
     for epoch in range(1, args.epochs + 1):
         loss = train_epoch(model, data, optimizer, data["flight"].train_mask)
@@ -501,12 +502,11 @@ def main(args):
         results.append([epoch, loss, val_mae, val_rmse, lr_now])
 
         if epoch % args.log_every == 0 or epoch == 1:
-            print(f"{epoch:>6}  {loss:>9.4f}  {val_mae:>9.2f}  "
-                  f"{val_rmse:>10.2f}  {lr_now:>10.2e}")
+            print(f"{epoch:>6}  {loss:>9.4f}  {val_mae:>9.2f}  {val_rmse:>10.2f}  {lr_now:>10.2e}")
 
         if val_mae < best_val_mae:
             best_val_mae = val_mae
-            best_epoch   = epoch
+            best_epoch = epoch
             torch.save(model.state_dict(), args.output)
 
     # -- Avaliacao final
@@ -514,10 +514,10 @@ def main(args):
     model.load_state_dict(torch.load(args.output, weights_only=True))
 
     _, test_mae, test_rmse = evaluate(model, data, data["flight"].test_mask)
-    print(f"\n{'-'*40}")
+    print(f"\n{'-' * 40}")
     print(f"  [{args.model.upper()}] Teste - MAE  : {test_mae:.2f} min")
     print(f"  [{args.model.upper()}] Teste - RMSE : {test_rmse:.2f} min")
-    print(f"{'-'*40}\n")
+    print(f"{'-' * 40}\n")
 
     # -- Salva metricas CSV
     csv_path = Path(args.output).with_suffix(".csv")
@@ -531,18 +531,20 @@ def main(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Treina GNN para predicao de atraso")
-    parser.add_argument("--model",     default="gat", choices=["gat", "hgt", "tgn"],
-                        help="Arquitetura: gat, hgt ou tgn")
-    parser.add_argument("--graph",     default="graph.pt",  help="Grafo de entrada")
-    parser.add_argument("--output",    default="model.pt",  help="Pesos do modelo")
-    parser.add_argument("--finetune",  default=None,
-                        help="Caminho para pesos existentes (ativa modo fine-tune)")
-    parser.add_argument("--epochs",    type=int,   default=30)
-    parser.add_argument("--lr",        type=float, default=1e-3)
-    parser.add_argument("--wd",        type=float, default=1e-4,  help="Weight decay")
-    parser.add_argument("--hidden",    type=int,   default=64,    help="Dim oculta")
-    parser.add_argument("--heads",     type=int,   default=4,     help="Cabecas de atencao")
-    parser.add_argument("--dropout",   type=float, default=0.3)
-    parser.add_argument("--log-every", type=int,   default=5,     dest="log_every")
+    parser.add_argument(
+        "--model", default="gat", choices=["gat", "hgt", "tgn"], help="Arquitetura: gat, hgt ou tgn"
+    )
+    parser.add_argument("--graph", default="graph.pt", help="Grafo de entrada")
+    parser.add_argument("--output", default="model.pt", help="Pesos do modelo")
+    parser.add_argument(
+        "--finetune", default=None, help="Caminho para pesos existentes (ativa modo fine-tune)"
+    )
+    parser.add_argument("--epochs", type=int, default=30)
+    parser.add_argument("--lr", type=float, default=1e-3)
+    parser.add_argument("--wd", type=float, default=1e-4, help="Weight decay")
+    parser.add_argument("--hidden", type=int, default=64, help="Dim oculta")
+    parser.add_argument("--heads", type=int, default=4, help="Cabecas de atencao")
+    parser.add_argument("--dropout", type=float, default=0.3)
+    parser.add_argument("--log-every", type=int, default=5, dest="log_every")
     args = parser.parse_args()
     main(args)

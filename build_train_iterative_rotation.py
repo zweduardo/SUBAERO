@@ -5,35 +5,34 @@
 import argparse
 import json
 import math
+
+#  Config
+import os
 import random
 import time
 from datetime import datetime
 
-import wandb
 import numpy as np
 import pandas as pd
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+import wandb
 from neo4j import GraphDatabase
 from sklearn.preprocessing import StandardScaler
 from torch_geometric.data import HeteroData
-from torch_geometric.nn import GATConv, HGTConv, HeteroConv
+from torch_geometric.nn import GATConv, HeteroConv, HGTConv
 
-
-#  Config
-import os
-NEO4J_URI      = os.getenv("NEO4J_URI", "bolt://localhost:7687")
-NEO4J_USER     = os.getenv("NEO4J_USER", "neo4j")
+NEO4J_URI = os.getenv("NEO4J_URI", "bolt://localhost:7687")
+NEO4J_USER = os.getenv("NEO4J_USER", "neo4j")
 NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "password")
 
-FLIGHT_FEAT_COLS   = ["hour_dep", "duration_min", "day_of_week", "delay_dep_min_clipped"]
-AIRPORT_FEAT_COLS  = ["latitude", "longitude", "elevation"]
+FLIGHT_FEAT_COLS = ["hour_dep", "duration_min", "day_of_week", "delay_dep_min_clipped"]
+AIRPORT_FEAT_COLS = ["latitude", "longitude", "elevation"]
 AIRCRAFT_FEAT_COLS = ["generation_age_years"]
-CLIMA_FEAT_COLS    = ["temp", "windspeed", "rain", "clouds"]
-DEST_CLIMA_COLS    = ["dest_temp", "dest_windspeed", "dest_rain", "dest_clouds"]
-TARGET_COL         = "delay_arrival_min"
-
+CLIMA_FEAT_COLS = ["temp", "windspeed", "rain", "clouds"]
+DEST_CLIMA_COLS = ["dest_temp", "dest_windspeed", "dest_rain", "dest_clouds"]
+TARGET_COL = "delay_arrival_min"
 
 
 #  Neo4j data access
@@ -61,7 +60,8 @@ class Neo4jLoader:
 
     def get_available_periods(self, iata_codes):
         """Returns list of (iata_code, year, month) tuples with >=1 flight."""
-        rows = self.query("""
+        rows = self.query(
+            """
             MATCH (f:Flight)-[:ORIGIN]->(a:Airport)
             WHERE a.iata_code IN $codes
               AND f.scheduled_departure IS NOT NULL
@@ -70,18 +70,21 @@ class Neo4jLoader:
                    toInteger(substring(f.scheduled_departure, 5, 2)) AS month,
                    count(f) AS n_flights
             ORDER BY iata_code, year, month
-        """, parameters={"codes": iata_codes})
+        """,
+            parameters={"codes": iata_codes},
+        )
         return [(r["iata_code"], r["year"], r["month"]) for r in rows if r["n_flights"] > 0]
 
     def get_flight_data_by_period(self, iata_code, year, month):
         """Returns all flight rows touching iata_code in the given year/month.
         Uses string range on scheduled_departure to aproveitar o índice RANGE existente.
         """
-        end_year  = year + 1 if month == 12 else year
+        end_year = year + 1 if month == 12 else year
         end_month = 1 if month == 12 else month + 1
         start = f"{year:04d}-{month:02d}-01T00:00:00"
-        end   = f"{end_year:04d}-{end_month:02d}-01T00:00:00"
-        rows = self.query("""
+        end = f"{end_year:04d}-{end_month:02d}-01T00:00:00"
+        rows = self.query(
+            """
             MATCH (f:Flight)-[:ORIGIN]->(a1:Airport),
                   (f)-[:DESTINATION]->(a2:Airport),
                   (f)-[:ASSIGNED_TO]->(ac:Aircraft),
@@ -117,25 +120,34 @@ class Neo4jLoader:
                    c_dest.windspeed AS dest_windspeed,
                    c_dest.rain      AS dest_rain,
                    c_dest.clouds    AS dest_clouds
-        """, parameters={"iata": iata_code, "start": start, "end": end})
+        """,
+            parameters={"iata": iata_code, "start": start, "end": end},
+        )
         return rows
 
     def get_next_leg_edges_for_flights(self, flight_ids):
         """Returns NEXT_LEG edges between flights in the given id set."""
-        rows = self.query("""
+        rows = self.query(
+            """
             MATCH (f1:Flight)-[:NEXT_LEG]->(f2:Flight)
             WHERE f1.flight_id IN $ids AND f2.flight_id IN $ids
             RETURN f1.flight_id AS src_id, f2.flight_id AS dst_id
-        """, parameters={"ids": flight_ids})
+        """,
+            parameters={"ids": flight_ids},
+        )
         return rows
 
     def get_next_rotation_edges_for_flights(self, flight_ids):
-        """Returns NEXT_ROTATION edges (same aircraft, same day) between flights in the given id set."""
-        rows = self.query("""
+        """Returns NEXT_ROTATION edges (same aircraft, same day) between flights in the \
+        given id set."""
+        rows = self.query(
+            """
             MATCH (f1:Flight)-[:NEXT_ROTATION]->(f2:Flight)
             WHERE f1.flight_id IN $ids AND f2.flight_id IN $ids
             RETURN f1.flight_id AS src_id, f2.flight_id AS dst_id
-        """, parameters={"ids": flight_ids})
+        """,
+            parameters={"ids": flight_ids},
+        )
         return rows
 
 
@@ -151,7 +163,9 @@ def split_periods(periods, seed=42, train_ratio=0.70, val_ratio=0.15):
     Returns: (train_periods, val_periods, test_periods), each a list of tuples.
     """
     from collections import defaultdict
-    rng = random.Random(seed)
+
+    # S311 is ignored: this shuffles the train/val/test split, it is not cryptography.
+    rng = random.Random(seed)  # noqa: S311
 
     by_airport = defaultdict(list)
     for p in periods:
@@ -159,7 +173,7 @@ def split_periods(periods, seed=42, train_ratio=0.70, val_ratio=0.15):
 
     train, val, test = [], [], []
 
-    for iata, airport_periods in by_airport.items():
+    for airport_periods in by_airport.values():
         shuffled = airport_periods[:]
         rng.shuffle(shuffled)
         n = len(shuffled)
@@ -193,16 +207,16 @@ def split_periods(periods, seed=42, train_ratio=0.70, val_ratio=0.15):
 
 #  Feature engineering
 
+
 def build_flight_features(df):
     df = df.copy()
     dep = pd.to_datetime(df["scheduled_departure"], errors="coerce", utc=True, format="mixed")
-    arr = pd.to_datetime(df["scheduled_arrival"],   errors="coerce", utc=True, format="mixed")
-    df["hour_dep"]              = dep.dt.hour.astype(float)
-    df["duration_min"]          = (arr - dep).dt.total_seconds() / 60.0
-    df["day_of_week"]           = dep.dt.dayofweek.astype(float)  # 0=Mon, 6=Sun
+    arr = pd.to_datetime(df["scheduled_arrival"], errors="coerce", utc=True, format="mixed")
+    df["hour_dep"] = dep.dt.hour.astype(float)
+    df["duration_min"] = (arr - dep).dt.total_seconds() / 60.0
+    df["day_of_week"] = dep.dt.dayofweek.astype(float)  # 0=Mon, 6=Sun
     df["delay_dep_min_clipped"] = (
-        pd.to_numeric(df["delay_departure_min"], errors="coerce")
-        .fillna(0.0).clip(-30, 300)
+        pd.to_numeric(df["delay_departure_min"], errors="coerce").fillna(0.0).clip(-30, 300)
     )
     return df
 
@@ -216,9 +230,7 @@ def build_airport_features(df):
 
 def build_aircraft_features(df):
     df = df.copy()
-    df["generation_age_years"] = pd.to_numeric(
-        df["generation_age_years"], errors="coerce"
-    )
+    df["generation_age_years"] = pd.to_numeric(df["generation_age_years"], errors="coerce")
     med = df["generation_age_years"].median()
     df["generation_age_years"] = df["generation_age_years"].fillna(
         med if not (isinstance(med, float) and math.isnan(med)) else 15.0
@@ -241,8 +253,8 @@ def scale_features(df, cols):
     return scaler.fit_transform(X).astype(np.float32), scaler
 
 
-
 #  Graph builder
+
 
 def build_period_graph(loader, iata_code, year, month):
     """
@@ -261,79 +273,101 @@ def build_period_graph(loader, iata_code, year, month):
     # Feature engineering
     flight_df = build_flight_features(flight_df)
 
-    airport_df = pd.concat([
-        flight_df[["dep_iata", "dep_latitude", "dep_longitude", "dep_elevation"]]
-            .rename(columns={"dep_iata": "iata_code", "dep_latitude": "latitude",
-                             "dep_longitude": "longitude", "dep_elevation": "elevation"}),
-        flight_df[["arr_iata", "arr_latitude", "arr_longitude", "arr_elevation"]]
-            .rename(columns={"arr_iata": "iata_code", "arr_latitude": "latitude",
-                             "arr_longitude": "longitude", "arr_elevation": "elevation"}),
-    ]).drop_duplicates("iata_code").reset_index(drop=True)
+    airport_df = (
+        pd.concat(
+            [
+                flight_df[["dep_iata", "dep_latitude", "dep_longitude", "dep_elevation"]].rename(
+                    columns={
+                        "dep_iata": "iata_code",
+                        "dep_latitude": "latitude",
+                        "dep_longitude": "longitude",
+                        "dep_elevation": "elevation",
+                    }
+                ),
+                flight_df[["arr_iata", "arr_latitude", "arr_longitude", "arr_elevation"]].rename(
+                    columns={
+                        "arr_iata": "iata_code",
+                        "arr_latitude": "latitude",
+                        "arr_longitude": "longitude",
+                        "arr_elevation": "elevation",
+                    }
+                ),
+            ]
+        )
+        .drop_duplicates("iata_code")
+        .reset_index(drop=True)
+    )
 
-    aircraft_df = flight_df[["equipment_icao", "generation_age_years"]].drop_duplicates(
-        "equipment_icao"
-    ).reset_index(drop=True)
+    aircraft_df = (
+        flight_df[["equipment_icao", "generation_age_years"]]
+        .drop_duplicates("equipment_icao")
+        .reset_index(drop=True)
+    )
 
-    clima_df = flight_df[["clima_id", "temp", "windspeed", "rain", "clouds"]].drop_duplicates(
-        "clima_id"
-    ).reset_index(drop=True)
+    clima_df = (
+        flight_df[["clima_id", "temp", "windspeed", "rain", "clouds"]]
+        .drop_duplicates("clima_id")
+        .reset_index(drop=True)
+    )
 
-    airport_df  = build_airport_features(airport_df)
+    airport_df = build_airport_features(airport_df)
     aircraft_df = build_aircraft_features(aircraft_df)
-    clima_df    = build_clima_features(clima_df)
+    clima_df = build_clima_features(clima_df)
 
     for col in DEST_CLIMA_COLS:
         flight_df[col] = pd.to_numeric(flight_df.get(col, 0.0), errors="coerce").fillna(0.0)
 
     all_flight_cols = FLIGHT_FEAT_COLS + DEST_CLIMA_COLS
-    flight_feats,   _ = scale_features(flight_df,   all_flight_cols)
-    airport_feats,  _ = scale_features(airport_df,  AIRPORT_FEAT_COLS)
+    flight_feats, _ = scale_features(flight_df, all_flight_cols)
+    airport_feats, _ = scale_features(airport_df, AIRPORT_FEAT_COLS)
     aircraft_feats, _ = scale_features(aircraft_df, AIRCRAFT_FEAT_COLS)
-    clima_feats,    _ = scale_features(clima_df,     CLIMA_FEAT_COLS)
+    clima_feats, _ = scale_features(clima_df, CLIMA_FEAT_COLS)
 
     y_raw = (
         pd.to_numeric(flight_df[TARGET_COL], errors="coerce")
-        .fillna(0.0).clip(-30, 360).values.astype(np.float32)
+        .fillna(0.0)
+        .clip(-30, 360)
+        .values.astype(np.float32)
     )
     y_mean, y_std = float(y_raw.mean()), float(y_raw.std()) + 1e-8
     y_norm = (y_raw - y_mean) / y_std
 
     graph = HeteroData()
-    graph["flight"].x   = torch.tensor(flight_feats,   dtype=torch.float32)
-    graph["airport"].x  = torch.tensor(airport_feats,  dtype=torch.float32)
+    graph["flight"].x = torch.tensor(flight_feats, dtype=torch.float32)
+    graph["airport"].x = torch.tensor(airport_feats, dtype=torch.float32)
     graph["aircraft"].x = torch.tensor(aircraft_feats, dtype=torch.float32)
-    graph["clima"].x    = torch.tensor(clima_feats,    dtype=torch.float32)
-    graph["flight"].y      = torch.tensor(y_norm,  dtype=torch.float32)
+    graph["clima"].x = torch.tensor(clima_feats, dtype=torch.float32)
+    graph["flight"].y = torch.tensor(y_norm, dtype=torch.float32)
     graph["flight"].y_mean = y_mean
-    graph["flight"].y_std  = y_std
+    graph["flight"].y_std = y_std
 
-    airport_idx  = {v: i for i, v in enumerate(airport_df["iata_code"])       if pd.notna(v)}
+    airport_idx = {v: i for i, v in enumerate(airport_df["iata_code"]) if pd.notna(v)}
     aircraft_idx = {v: i for i, v in enumerate(aircraft_df["equipment_icao"]) if pd.notna(v)}
-    clima_idx    = {v: i for i, v in enumerate(clima_df["clima_id"])           if pd.notna(v)}
-    flight_idx   = {v: i for i, v in enumerate(flight_df["flight_id"])         if pd.notna(v)}
-    n_flights    = len(flight_df)
-    frange       = np.arange(n_flights)
+    clima_idx = {v: i for i, v in enumerate(clima_df["clima_id"]) if pd.notna(v)}
+    flight_idx = {v: i for i, v in enumerate(flight_df["flight_id"]) if pd.notna(v)}
+    n_flights = len(flight_df)
+    frange = np.arange(n_flights)
 
     dep_idx = flight_df["dep_iata"].map(airport_idx).fillna(-1).astype(int).values
     arr_idx = flight_df["arr_iata"].map(airport_idx).fillna(-1).astype(int).values
-    ac_idx  = flight_df["equipment_icao"].map(aircraft_idx).fillna(-1).astype(int).values
-    cl_idx  = flight_df["clima_id"].map(clima_idx).fillna(-1).astype(int).values
+    ac_idx = flight_df["equipment_icao"].map(aircraft_idx).fillna(-1).astype(int).values
+    cl_idx = flight_df["clima_id"].map(clima_idx).fillna(-1).astype(int).values
 
     def _edge(src, dst):
         mask = (src >= 0) & (dst >= 0)
         return torch.tensor(np.array([src[mask], dst[mask]]), dtype=torch.long)
 
-    graph["flight", "departs_from", "airport"].edge_index  = _edge(frange, dep_idx)
-    graph["flight", "arrives_at",   "airport"].edge_index  = _edge(frange, arr_idx)
-    graph["flight", "operated_by",  "aircraft"].edge_index = _edge(frange, ac_idx)
-    graph["flight", "has_clima",    "clima"].edge_index    = _edge(frange, cl_idx)
+    graph["flight", "departs_from", "airport"].edge_index = _edge(frange, dep_idx)
+    graph["flight", "arrives_at", "airport"].edge_index = _edge(frange, arr_idx)
+    graph["flight", "operated_by", "aircraft"].edge_index = _edge(frange, ac_idx)
+    graph["flight", "has_clima", "clima"].edge_index = _edge(frange, cl_idx)
 
     flight_ids = flight_df["flight_id"].dropna().tolist()
 
     def _flight_edges(rows, rel_name):
         """Build edge_index for a flight->flight relation; falls back to self-loops."""
         if rows:
-            df  = pd.DataFrame(rows)
+            df = pd.DataFrame(rows)
             src = df["src_id"].map(flight_idx).dropna().astype(int)
             dst = df["dst_id"].map(flight_idx).dropna().astype(int)
             valid = src.index.intersection(dst.index)
@@ -354,8 +388,8 @@ def build_period_graph(loader, iata_code, year, month):
     return graph, y_mean, y_std
 
 
-
 #  Models
+
 
 class FlightGAT(nn.Module):
     """
@@ -367,27 +401,43 @@ class FlightGAT(nn.Module):
         super().__init__()
         self.dropout = dropout
 
-        self.conv1 = HeteroConv({
-            ("flight", "next_leg",      "flight"): GATConv(in_channels, hidden, heads=heads, concat=True,  add_self_loops=False),
-            ("flight", "next_rotation", "flight"): GATConv(in_channels, hidden, heads=heads, concat=True,  add_self_loops=False),
-        }, aggr="sum")
+        self.conv1 = HeteroConv(
+            {
+                ("flight", "next_leg", "flight"): GATConv(
+                    in_channels, hidden, heads=heads, concat=True, add_self_loops=False
+                ),
+                ("flight", "next_rotation", "flight"): GATConv(
+                    in_channels, hidden, heads=heads, concat=True, add_self_loops=False
+                ),
+            },
+            aggr="sum",
+        )
 
-        self.conv2 = HeteroConv({
-            ("flight", "next_leg",      "flight"): GATConv(hidden * heads, hidden, heads=heads, concat=False, add_self_loops=False),
-            ("flight", "next_rotation", "flight"): GATConv(hidden * heads, hidden, heads=heads, concat=False, add_self_loops=False),
-        }, aggr="sum")
+        self.conv2 = HeteroConv(
+            {
+                ("flight", "next_leg", "flight"): GATConv(
+                    hidden * heads, hidden, heads=heads, concat=False, add_self_loops=False
+                ),
+                ("flight", "next_rotation", "flight"): GATConv(
+                    hidden * heads, hidden, heads=heads, concat=False, add_self_loops=False
+                ),
+            },
+            aggr="sum",
+        )
 
         self.head = nn.Sequential(
-            nn.Linear(hidden, 32), nn.ReLU(),
+            nn.Linear(hidden, 32),
+            nn.ReLU(),
             nn.Dropout(dropout),
             nn.Linear(32, 1),
         )
 
     def forward(self, x_dict, edge_index_dict):
         # Pass only flight edges to HeteroConv
-        flight_x   = {"flight": x_dict["flight"]}
-        flight_ei  = {k: v for k, v in edge_index_dict.items()
-                      if k[0] == "flight" and k[2] == "flight"}
+        flight_x = {"flight": x_dict["flight"]}
+        flight_ei = {
+            k: v for k, v in edge_index_dict.items() if k[0] == "flight" and k[2] == "flight"
+        }
         h = self.conv1(flight_x, flight_ei)
         h = {k: F.elu(v) for k, v in h.items()}
         h = {k: F.dropout(v, p=self.dropout, training=self.training) for k, v in h.items()}
@@ -398,21 +448,20 @@ class FlightGAT(nn.Module):
 class FlightHGT(nn.Module):
     """Heterogeneous Graph Transformer using all node types."""
 
-    def __init__(self, in_channels_dict, hidden=64, heads=4, dropout=0.3,
-                 metadata=None):
+    def __init__(self, in_channels_dict, hidden=64, heads=4, dropout=0.3, metadata=None):
         super().__init__()
         self.dropout = dropout
 
-        self.proj = nn.ModuleDict({
-            ntype: nn.Linear(in_dim, hidden)
-            for ntype, in_dim in in_channels_dict.items()
-        })
+        self.proj = nn.ModuleDict(
+            {ntype: nn.Linear(in_dim, hidden) for ntype, in_dim in in_channels_dict.items()}
+        )
 
         self.conv1 = HGTConv(hidden, hidden, metadata, heads=heads)
         self.conv2 = HGTConv(hidden, hidden, metadata, heads=heads)
 
         self.head = nn.Sequential(
-            nn.Linear(hidden, 32), nn.ReLU(),
+            nn.Linear(hidden, 32),
+            nn.ReLU(),
             nn.Dropout(dropout),
             nn.Linear(32, 1),
         )
@@ -450,14 +499,15 @@ def build_model(args, graph):
 
 #  Training helpers
 
+
 def train_step(model, graph, optimizer, criterion, device):
     model.train()
     optimizer.zero_grad()
-    x_dict  = {k: v.to(device) for k, v in graph.x_dict.items()}
+    x_dict = {k: v.to(device) for k, v in graph.x_dict.items()}
     ei_dict = {k: v.to(device) for k, v in graph.edge_index_dict.items()}
-    y       = graph["flight"].y.to(device)
-    out     = model(x_dict, ei_dict)
-    loss    = criterion(out, y)
+    y = graph["flight"].y.to(device)
+    out = model(x_dict, ei_dict)
+    loss = criterion(out, y)
     loss.backward()
     torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
     optimizer.step()
@@ -468,34 +518,35 @@ def evaluate(model, graph, criterion, device):
     """Returns (mse_loss, mae_minutes)."""
     model.eval()
     with torch.no_grad():
-        x_dict  = {k: v.to(device) for k, v in graph.x_dict.items()}
+        x_dict = {k: v.to(device) for k, v in graph.x_dict.items()}
         ei_dict = {k: v.to(device) for k, v in graph.edge_index_dict.items()}
-        y_norm  = graph["flight"].y.to(device)
-        out     = model(x_dict, ei_dict)
-        loss    = criterion(out, y_norm).item()
-        y_mean  = graph["flight"].y_mean
-        y_std   = graph["flight"].y_std
+        y_norm = graph["flight"].y.to(device)
+        out = model(x_dict, ei_dict)
+        loss = criterion(out, y_norm).item()
+        y_mean = graph["flight"].y_mean
+        y_std = graph["flight"].y_std
         pred_min = out.cpu() * y_std + y_mean
         true_min = y_norm.cpu() * y_std + y_mean
-        mae      = float((pred_min - true_min).abs().mean())
+        mae = float((pred_min - true_min).abs().mean())
     return loss, mae
 
 
 #  Entry point
 
+
 def parse_args():
     p = argparse.ArgumentParser(description="Iterative per-airport GNN training")
-    p.add_argument("--model",     default="gat",  choices=["gat", "hgt"])
-    p.add_argument("--epochs",    default=50,     type=int)
-    p.add_argument("--lr",        default=1e-3,   type=float)
-    p.add_argument("--wd",        default=1e-4,   type=float)
-    p.add_argument("--hidden",    default=64,     type=int)
-    p.add_argument("--heads",     default=4,      type=int)
-    p.add_argument("--dropout",   default=0.3,    type=float)
-    p.add_argument("--seed",      default=42,     type=int)
-    p.add_argument("--log-every",      default=5,                    type=int)
-    p.add_argument("--output",         default="model_iterative_rotation.pt")
-    p.add_argument("--wandb-project",  default="tcc-flight-delay")
+    p.add_argument("--model", default="gat", choices=["gat", "hgt"])
+    p.add_argument("--epochs", default=50, type=int)
+    p.add_argument("--lr", default=1e-3, type=float)
+    p.add_argument("--wd", default=1e-4, type=float)
+    p.add_argument("--hidden", default=64, type=int)
+    p.add_argument("--heads", default=4, type=int)
+    p.add_argument("--dropout", default=0.3, type=float)
+    p.add_argument("--seed", default=42, type=int)
+    p.add_argument("--log-every", default=5, type=int)
+    p.add_argument("--output", default="model_iterative_rotation.pt")
+    p.add_argument("--wandb-project", default="tcc-flight-delay")
     return p.parse_args()
 
 
@@ -508,14 +559,14 @@ def main(args):
         project=args.wandb_project,
         name=f"train-{args.model}-{datetime.now().strftime('%Y%m%d-%H%M')}",
         config={
-            "model":   args.model,
-            "epochs":  args.epochs,
-            "lr":      args.lr,
-            "wd":      args.wd,
-            "hidden":  args.hidden,
-            "heads":   args.heads,
+            "model": args.model,
+            "epochs": args.epochs,
+            "lr": args.lr,
+            "wd": args.wd,
+            "hidden": args.hidden,
+            "heads": args.heads,
             "dropout": args.dropout,
-        }
+        },
     )
 
     loader = Neo4jLoader(NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD)
@@ -529,11 +580,15 @@ def main(args):
         print(f"[split] train={len(train_periods)} val={len(val_periods)} test={len(test_periods)}")
 
         with open("periods_split.json", "w") as f:
-            json.dump({
-                "train": [list(p) for p in train_periods],
-                "val":   [list(p) for p in val_periods],
-                "test":  [list(p) for p in test_periods],
-            }, f, indent=2)
+            json.dump(
+                {
+                    "train": [list(p) for p in train_periods],
+                    "val": [list(p) for p in val_periods],
+                    "test": [list(p) for p in test_periods],
+                },
+                f,
+                indent=2,
+            )
 
         model = None
         for period in train_periods:
@@ -546,7 +601,7 @@ def main(args):
             raise RuntimeError("No valid period found to initialize model.")
 
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        model  = model.to(device)
+        model = model.to(device)
         n_params = sum(p.numel() for p in model.parameters())
         print(f"[model] {args.model.upper()} — {n_params:,} params — device={device}")
 
@@ -580,10 +635,10 @@ def main(args):
                 test_graphs.append(g)
         print(f"[cache] {len(test_graphs)} test graphs loaded — starting training\n")
 
-        train_start  = time.time()
+        train_start = time.time()
         best_val_mae = float("inf")
-        best_state   = None
-        metrics      = []  
+        best_state = None
+        metrics = []
 
         for epoch in range(1, args.epochs + 1):
             # Train: shuffle indices, iterate cached graphs
@@ -608,18 +663,20 @@ def main(args):
 
             if avg_val_mae < best_val_mae:
                 best_val_mae = avg_val_mae
-                best_state   = {k: v.cpu().clone() for k, v in model.state_dict().items()}
+                best_state = {k: v.cpu().clone() for k, v in model.state_dict().items()}
 
             metrics.append((epoch, avg_train, avg_val_mae))
 
             elapsed = time.time() - train_start
-            wandb.log({
-                "epoch":     epoch,
-                "train_mse": avg_train,
-                "val_mae":   avg_val_mae,
-                "lr":        optimizer.param_groups[0]["lr"],
-                "elapsed_s": elapsed,
-            })
+            wandb.log(
+                {
+                    "epoch": epoch,
+                    "train_mse": avg_train,
+                    "val_mae": avg_val_mae,
+                    "lr": optimizer.param_groups[0]["lr"],
+                    "elapsed_s": elapsed,
+                }
+            )
 
             if epoch % args.log_every == 0:
                 print(
@@ -630,7 +687,6 @@ def main(args):
                     f"Elapsed: {elapsed:.0f}s"
                 )
 
-
         model.load_state_dict(best_state)
         test_maes = []
         for g in test_graphs:
@@ -639,16 +695,19 @@ def main(args):
 
         avg_test_mae = float(np.mean(test_maes)) if test_maes else 0.0
         total_time = time.time() - train_start
-        print(f"\nTest MAE (best model): {avg_test_mae:.1f} min | Tempo total: {total_time:.0f}s ({total_time/60:.1f} min)")
+        print(
+            f"\nTest MAE (best model): {avg_test_mae:.1f} min | Tempo total: "
+            f"{total_time:.0f}s ({total_time / 60:.1f} min)"
+        )
         wandb.log({"test_mae": avg_test_mae, "total_train_time_s": total_time})
         wandb.finish()
         del train_graphs, val_graphs, test_graphs
-
 
         torch.save(best_state, args.output)
         print(f"Model saved to '{args.output}'")
 
         import csv
+
         with open("metrics_iterative_rotation.csv", "w", newline="") as f:
             writer = csv.writer(f)
             writer.writerow(["epoch", "train_mse", "val_mae"])

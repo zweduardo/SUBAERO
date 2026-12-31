@@ -12,17 +12,22 @@
 #                          (Clima)-[:OBSERVED_AT]->(Airport)
 #                          (Flight)-[:HAS_CONDITIONS]->(Clima)
 
+import json
+import os
+import time as tm
+from datetime import UTC, datetime, timedelta
+
 import pandas as pd
 from neo4j import GraphDatabase
-from datetime import datetime, timezone, timedelta
-import json
-import time as tm
 
 from api_calls import (
-    get_vra_data, get_clima, get_clima_historico, tratar_clima,
+    get_clima,
     get_clima_openmeteo,
-    load_opensky_credentials, get_opensky_flights_by_time,
-    get_opensky_aircraft_metadata, get_opensky_aircraft_age, get_opensky_def,
+    get_opensky_aircraft_metadata,
+    get_opensky_flights_by_time,
+    get_vra_data,
+    load_opensky_credentials,
+    tratar_clima,
 )
 
 
@@ -30,8 +35,9 @@ from api_calls import (
 #  Classe Neo4j — encapsula toda interação com o banco
 # ═══════════════════════════════════════════════════════════════════════════
 class Neo4jDB:
-    def __init__(self, uri=os.getenv("NEO4J_URI", "bolt://localhost:7687"),
-                 user="neo4j", password="tcc12345"):
+    def __init__(self, uri=None, user="neo4j", password=None):
+        uri = uri or os.getenv("NEO4J_URI", "bolt://localhost:7687")
+        password = password or os.environ["NEO4J_PASSWORD"]
         self.driver = GraphDatabase.driver(uri, auth=(user, password))
 
     def close(self):
@@ -58,13 +64,16 @@ class Neo4jDB:
                     if "iata_code" in props and "Airport" in label:
                         session.run(f"DROP CONSTRAINT {name}")
                         print(f"  Constraint '{name}' removida (iata_code).")
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"  Limpeza de constraints ignorada: {exc}")
 
         queries = [
-            "CREATE CONSTRAINT IF NOT EXISTS FOR (a:Airport)   REQUIRE a.icao_code IS UNIQUE", #Unico icao_code
-            "CREATE CONSTRAINT IF NOT EXISTS FOR (ac:Aircraft)  REQUIRE ac.node_key IS UNIQUE", #Unico node_key (airline_code + equipment_icao)
-            "CREATE INDEX IF NOT EXISTS FOR (a:Airport) ON (a.iata_code)", #Indicies para acelerar buscas
+            # Unico icao_code
+            "CREATE CONSTRAINT IF NOT EXISTS FOR (a:Airport)   REQUIRE a.icao_code IS UNIQUE",
+            # Unico node_key (airline_code + equipment_icao)
+            "CREATE CONSTRAINT IF NOT EXISTS FOR (ac:Aircraft)  REQUIRE ac.node_key IS UNIQUE",
+            # Indicies para acelerar buscas
+            "CREATE INDEX IF NOT EXISTS FOR (a:Airport) ON (a.iata_code)",
             "CREATE INDEX IF NOT EXISTS FOR (f:Flight) ON (f.flight_id)",
             "CREATE INDEX IF NOT EXISTS FOR (f:Flight) ON (f.scheduled_departure)",
             "CREATE INDEX IF NOT EXISTS FOR (c:Clima) ON (c.clima_id)",
@@ -74,13 +83,24 @@ class Neo4jDB:
             for q in queries:
                 try:
                     session.run(q)
-                except Exception:
-                    pass  # já existe
+                except Exception as exc:
+                    print(f"  Comando ignorado (provavelmente já existe): {exc}")
 
     # ── Airport ────────────────────────────────────────────────────────────
-    def create_airport(self, type, name, latitude, longitude, elevation,
-                       iso_country, iso_region, municipality,
-                       icao_code, iata_code, home_link):
+    def create_airport(
+        self,
+        type,
+        name,
+        latitude,
+        longitude,
+        elevation,
+        iso_country,
+        iso_region,
+        municipality,
+        icao_code,
+        iata_code,
+        home_link,
+    ):
         with self.driver.session() as session:
             session.run(
                 """
@@ -92,11 +112,16 @@ class Neo4jDB:
                     a.iso_region = $iso_region, a.municipality = $municipality,
                     a.iata_code = $iata_code, a.home_link = $home_link
                 """,
-                type=type, name=name,
-                latitude=latitude, longitude=longitude,
-                elevation=elevation, iso_country=iso_country,
-                iso_region=iso_region, municipality=municipality,
-                icao_code=icao_code, iata_code=iata_code,
+                type=type,
+                name=name,
+                latitude=latitude,
+                longitude=longitude,
+                elevation=elevation,
+                iso_country=iso_country,
+                iso_region=iso_region,
+                municipality=municipality,
+                icao_code=icao_code,
+                iata_code=iata_code,
                 home_link=home_link,
             )
 
@@ -153,7 +178,9 @@ class Neo4jDB:
                 MATCH (f:Flight {airline_code: $airline, equipment_icao: $equip})
                 MERGE (f)-[:ASSIGNED_TO]->(ac)
                 """,
-                node_key=node_key, airline=airline_code, equip=equipment_icao,
+                node_key=node_key,
+                airline=airline_code,
+                equip=equipment_icao,
             )
 
     # ── OpenSky — cria Aircraft individuais e atualiza Flight ────────────
@@ -181,7 +208,8 @@ class Neo4jDB:
                     ac_new.node_key           = r.icao24
                 ON MATCH SET
                     ac_new.registration       = coalesce(ac_new.registration, r.registration),
-                    ac_new.aircraft_age_years = coalesce(ac_new.aircraft_age_years, r.aircraft_age_years),
+                    ac_new.aircraft_age_years = coalesce(ac_new.aircraft_age_years, \
+r.aircraft_age_years),
                     ac_new.equipment_icao     = coalesce(ac_new.equipment_icao, r.equipment_icao),
                     ac_new.node_key           = r.icao24
 
@@ -228,7 +256,8 @@ class Neo4jDB:
                     MERGE (f1)-[:NEXT_LEG]->(f2)
                     RETURN count(*) AS cnt
                     """,
-                    airline=airline, fnum=fnum,
+                    airline=airline,
+                    fnum=fnum,
                 )
                 cnt = res.single()
                 if cnt:
@@ -271,11 +300,11 @@ class Neo4jDB:
                 CREATE (c)-[:OBSERVED_AT]->(a)
                 """,
                 code=airport_code,
-                timestamp=datetime.now(timezone.utc).isoformat(),
+                timestamp=datetime.now(UTC).isoformat(),
                 **clima,
             )
 
-    # ── Clima — bulk por aeroporto via Open-Meteo (horário) ──────────────── 
+    # ── Clima — bulk por aeroporto via Open-Meteo (horário) ────────────────
     def create_clima_bulk_for_airport(self, icao_code, lat, lon, start_iso, end_iso):
         """
         Busca clima horário via Open-Meteo para todo o período de uma vez.
@@ -294,27 +323,29 @@ class Neo4jDB:
         # Converter date_iso (YYYY-MM-DD) para ddMMyyyy para bater com f.date
         rows = []
         for h in hours:
-            parts = h["date_iso"].split("-")   # ['2025','01','01']
+            parts = h["date_iso"].split("-")  # ['2025','01','01']
             ddmmyyyy = f"{parts[2]}{parts[1]}{parts[0]}"
             hh = h["hour"]  # '00' .. '23'
-            rows.append({
-                "clima_id": f"{icao_code}_{ddmmyyyy}_{hh}",
-                "date": ddmmyyyy,
-                "hour": int(hh),
-                "timestamp": h["date_iso"] + f"T{hh}:00:00+00:00",
-                "weather": h["weather"],
-                "description": h["description"],
-                "temp": h["temp"],
-                "windspeed": h["windspeed"],
-                "rain": h["rain"],
-                "clouds": h["clouds"],
-            })
+            rows.append(
+                {
+                    "clima_id": f"{icao_code}_{ddmmyyyy}_{hh}",
+                    "date": ddmmyyyy,
+                    "hour": int(hh),
+                    "timestamp": h["date_iso"] + f"T{hh}:00:00+00:00",
+                    "weather": h["weather"],
+                    "description": h["description"],
+                    "temp": h["temp"],
+                    "windspeed": h["windspeed"],
+                    "rain": h["rain"],
+                    "clouds": h["clouds"],
+                }
+            )
 
         # Batch insert com UNWIND — ~9500 rows por aeroporto, dividir em lotes de 2000
         CHUNK = 2000
         total = 0
         for start in range(0, len(rows), CHUNK):
-            chunk = rows[start:start + CHUNK]
+            chunk = rows[start : start + CHUNK]
             with self.driver.session() as session:
                 result = session.run(
                     """
@@ -330,7 +361,8 @@ class Neo4jDB:
                     MERGE (c)-[:OBSERVED_AT]->(a)
                     RETURN count(c) AS cnt
                     """,
-                    rows=chunk, icao=icao_code,
+                    rows=chunk,
+                    icao=icao_code,
                 )
                 total += result.single()["cnt"]
         return total
@@ -343,9 +375,7 @@ class Neo4jDB:
         Processa por data para evitar estouro de memória.
         """
         with self.driver.session() as session:
-            dates = session.run(
-                "MATCH (f:Flight) RETURN DISTINCT f.date AS dt"
-            )
+            dates = session.run("MATCH (f:Flight) RETURN DISTINCT f.date AS dt")
             all_dates = [r["dt"] for r in dates]
 
         total = 0
@@ -377,7 +407,7 @@ class Neo4jDB:
 def date_range(start, end):
     """Gera datas no formato ddMMyyyy entre start e end (inclusive)."""
     current = datetime.strptime(start, "%d%m%Y")
-    end_dt  = datetime.strptime(end,   "%d%m%Y")
+    end_dt = datetime.strptime(end, "%d%m%Y")
     while current <= end_dt:
         yield current.strftime("%d%m%Y")
         current += timedelta(days=1)
@@ -393,9 +423,7 @@ def parse_hora(time_str):
     time_str = str(time_str).strip()
     for fmt in ("%d/%m/%Y %H:%M", "%d/%m/%Y %H:%M:%S"):
         try:
-            return datetime.strptime(time_str, fmt).replace(
-                tzinfo=timezone.utc
-            )
+            return datetime.strptime(time_str, fmt).replace(tzinfo=UTC)
         except ValueError:
             continue
     return None
@@ -428,29 +456,27 @@ def normalize_vra_payload(raw):
     if isinstance(payload, list):
         df = pd.DataFrame(payload)
     elif isinstance(payload, dict):
-        records_key = next(
-            (k for k, v in payload.items() if isinstance(v, list)), None
-        )
+        records_key = next((k for k, v in payload.items() if isinstance(v, list)), None)
         df = pd.DataFrame(payload[records_key]) if records_key else pd.DataFrame([payload])
     else:
         raise TypeError(f"Formato inesperado: {type(payload)}")
 
     # Padroniza nomes de colunas
     column_aliases = {
-        "airline_code":      ["sg_empresa_icao", "empresa_icao"],
-        "airline_name":      ["nm_empresa"],
-        "origin_code":       ["sg_icao_origem", "sg_iata_origem", "origem"],
-        "destination_code":  ["sg_icao_destino", "sg_iata_destino", "destino"],
-        "flight_number":     ["nr_voo", "numero_voo"],
-        "status":            ["ds_situacao_voo", "situacao_voo"],
-        "scheduled_dep":     ["dt_partida_prevista", "hr_partida_prevista"],
-        "actual_dep":        ["dt_partida_real", "hr_partida_real"],
-        "scheduled_arr":     ["dt_chegada_prevista", "hr_chegada_prevista"],
-        "actual_arr":        ["dt_chegada_real", "hr_chegada_real"],
-        "equipment_icao":    ["sg_equipamento_icao"],
-        "line_type":         ["cd_tipo_linha"],
-        "seats":             ["nr_assentos_ofertados"],
-        "justification":     ["ds_justificativa"],
+        "airline_code": ["sg_empresa_icao", "empresa_icao"],
+        "airline_name": ["nm_empresa"],
+        "origin_code": ["sg_icao_origem", "sg_iata_origem", "origem"],
+        "destination_code": ["sg_icao_destino", "sg_iata_destino", "destino"],
+        "flight_number": ["nr_voo", "numero_voo"],
+        "status": ["ds_situacao_voo", "situacao_voo"],
+        "scheduled_dep": ["dt_partida_prevista", "hr_partida_prevista"],
+        "actual_dep": ["dt_partida_real", "hr_partida_real"],
+        "scheduled_arr": ["dt_chegada_prevista", "hr_chegada_prevista"],
+        "actual_arr": ["dt_chegada_real", "hr_chegada_real"],
+        "equipment_icao": ["sg_equipamento_icao"],
+        "line_type": ["cd_tipo_linha"],
+        "seats": ["nr_assentos_ofertados"],
+        "justification": ["ds_justificativa"],
     }
     for target, candidates in column_aliases.items():
         if target not in df.columns:
@@ -465,13 +491,12 @@ def normalize_vra_payload(raw):
 #  Main — execução completa (multi-data)
 # ═══════════════════════════════════════════════════════════════════════════
 if __name__ == "__main__":
-
     # ── Configuração ───────────────────────────────────────────────────
-    START_DATE = "01012020"   # ddMMyyyy
-    END_DATE   = "31122024"
-    COLLECT_WEATHER    = True   # clima 1x por aeroporto×dia
+    START_DATE = "01012020"  # ddMMyyyy
+    END_DATE = "31122024"
+    COLLECT_WEATHER = True  # clima 1x por aeroporto×dia
     ENRICH_AIRCRAFT_AGE = False  # busca aircraft_age_years via OpenSky
-    BATCH_SIZE = 500            # voos por transação UNWIND
+    BATCH_SIZE = 500  # voos por transação UNWIND
 
     db = Neo4jDB()
 
@@ -489,26 +514,43 @@ if __name__ == "__main__":
 
     # 1. Carregar aeroportos do CSV (somente large_airport) ─────────────
     airports = pd.read_csv("data/airports.csv")[
-        ["type", "name", "latitude_deg", "longitude_deg", "elevation_ft",
-         "iso_country", "iso_region", "municipality",
-         "icao_code", "iata_code", "home_link"]
+        [
+            "type",
+            "name",
+            "latitude_deg",
+            "longitude_deg",
+            "elevation_ft",
+            "iso_country",
+            "iso_region",
+            "municipality",
+            "icao_code",
+            "iata_code",
+            "home_link",
+        ]
     ]
     airports = airports[airports["type"] == "large_airport"]
 
     print(f"MERGE {len(airports)} aeroportos (large)...")
     for _, row in airports.iterrows():
         db.create_airport(
-            row["type"], row["name"],
-            row["latitude_deg"], row["longitude_deg"], row["elevation_ft"],
-            row["iso_country"], row["iso_region"], row["municipality"],
-            row["icao_code"], row["iata_code"], row["home_link"],
+            row["type"],
+            row["name"],
+            row["latitude_deg"],
+            row["longitude_deg"],
+            row["elevation_ft"],
+            row["iso_country"],
+            row["iso_region"],
+            row["municipality"],
+            row["icao_code"],
+            row["iata_code"],
+            row["home_link"],
         )
     print("Aeroportos OK.\n")
 
     # 2. Carregar voos — iterando sobre múltiplas datas ─────────────────
     flight_counter = 0
-    airline_equip_seen = set()     # (airline_code, equipment_icao) únicos
-    airports_dates_seen = set()    # (icao, date) para clima
+    airline_equip_seen = set()  # (airline_code, equipment_icao) únicos
+    airports_dates_seen = set()  # (icao, date) para clima
     # Para enriquecimento OpenSky: {flight_id -> (callsign, sched_dep_unix)}
     flights_for_opensky: dict[str, tuple[str, int]] = {}
     # Mapa flight_id -> equipment_icao (para criar Aircraft individuais)
@@ -543,27 +585,27 @@ if __name__ == "__main__":
         print(f"  {len(df)} voos encontrados.")
 
         batch = []
-        for idx, row in df.iterrows():
+        for _, row in df.iterrows():
             airline = row.get("airline_code")
-            origin  = row.get("origin_code")
-            dest    = row.get("destination_code")
-            fnum    = row.get("flight_number")
-            status  = row.get("status", None)
+            origin = row.get("origin_code")
+            dest = row.get("destination_code")
+            fnum = row.get("flight_number")
+            status = row.get("status", None)
 
             if pd.isna(airline) or pd.isna(origin) or pd.isna(dest) or pd.isna(fnum):
                 continue
 
-            sched_dep_dt  = parse_hora(row.get("scheduled_dep"))
+            sched_dep_dt = parse_hora(row.get("scheduled_dep"))
             actual_dep_dt = parse_hora(row.get("actual_dep"))
-            sched_arr_dt  = parse_hora(row.get("scheduled_arr"))
+            sched_arr_dt = parse_hora(row.get("scheduled_arr"))
             actual_arr_dt = parse_hora(row.get("actual_arr"))
 
             delay_dep = calcular_atraso(actual_dep_dt, sched_dep_dt)
             delay_arr = calcular_atraso(actual_arr_dt, sched_arr_dt)
 
-            sched_dep_iso  = sched_dep_dt.isoformat()  if sched_dep_dt  else None
+            sched_dep_iso = sched_dep_dt.isoformat() if sched_dep_dt else None
             actual_dep_iso = actual_dep_dt.isoformat() if actual_dep_dt else None
-            sched_arr_iso  = sched_arr_dt.isoformat()  if sched_arr_dt  else None
+            sched_arr_iso = sched_arr_dt.isoformat() if sched_arr_dt else None
             actual_arr_iso = actual_arr_dt.isoformat() if actual_arr_dt else None
 
             tail = row.get("equipment_icao", None)
@@ -575,16 +617,24 @@ if __name__ == "__main__":
 
             flight_id = f"{airline}_{fnum}_{dt}_{origin}_{dest}"
 
-            batch.append({
-                "flight_id": flight_id, "date": dt,
-                "airline_code": airline, "origin_code": origin,
-                "destination_code": dest, "flight_number": fnum,
-                "status": status,
-                "scheduled_dep": sched_dep_iso, "actual_dep": actual_dep_iso,
-                "scheduled_arr": sched_arr_iso, "actual_arr": actual_arr_iso,
-                "delay_dep_min": delay_dep, "delay_arr_min": delay_arr,
-                "equipment_icao": tail,
-            })
+            batch.append(
+                {
+                    "flight_id": flight_id,
+                    "date": dt,
+                    "airline_code": airline,
+                    "origin_code": origin,
+                    "destination_code": dest,
+                    "flight_number": fnum,
+                    "status": status,
+                    "scheduled_dep": sched_dep_iso,
+                    "actual_dep": actual_dep_iso,
+                    "scheduled_arr": sched_arr_iso,
+                    "actual_arr": actual_arr_iso,
+                    "delay_dep_min": delay_dep,
+                    "delay_arr_min": delay_arr,
+                    "equipment_icao": tail,
+                }
+            )
 
             # Registra callsign + unix para enriquecimento OpenSky
             if ENRICH_AIRCRAFT_AGE and sched_dep_dt:
@@ -627,10 +677,14 @@ if __name__ == "__main__":
 
     # 4. Enriquecer voos com Aircraft individuais via OpenSky ────────────
     if ENRICH_AIRCRAFT_AGE and flights_for_opensky:
-        print(f"\nEnriquecendo {len(flights_for_opensky):,} voos com Aircraft individuais via OpenSky...")
+        print(
+            f"\nEnriquecendo {len(flights_for_opensky):,} voos "
+            f"com Aircraft individuais via OpenSky..."
+        )
 
         # Cache icao24 → metadata para não repetir chamada
         from collections import defaultdict
+
         icao24_meta_cache: dict[str, dict | None] = {}
         aircraft_updates: list[dict] = []
         enriched = 0
@@ -677,6 +731,7 @@ if __name__ == "__main__":
                 if built:
                     try:
                         from datetime import datetime as _dt
+
                         age = float(_dt.now().year - int(str(built)[:4]))
                     except (ValueError, TypeError):
                         pass
@@ -684,27 +739,30 @@ if __name__ == "__main__":
                 # Busca equipment_icao do voo (está em batch, pegar do dict criado acima)
                 equip = batch_equip_map.get(fid, "")
 
-                aircraft_updates.append({
-                    "flight_id":       fid,
-                    "icao24":          hex24,
-                    "registration":    registration,
-                    "aircraft_age_years": age,
-                    "equipment_icao":  equip,
-                })
+                aircraft_updates.append(
+                    {
+                        "flight_id": fid,
+                        "icao24": hex24,
+                        "registration": registration,
+                        "aircraft_age_years": age,
+                        "equipment_icao": equip,
+                    }
+                )
                 enriched += 1
 
             if w_idx % 50 == 0:
-                print(f"  [{w_idx}/{len(windows)}] enriquecidos={enriched}, "
-                      f"sem match={not_found}")
+                print(f"  [{w_idx}/{len(windows)}] enriquecidos={enriched}, sem match={not_found}")
             tm.sleep(0.2)  # gentileza com o rate-limit
 
         # Salva no Neo4j em batch
         CHUNK = 1000
         for start in range(0, len(aircraft_updates), CHUNK):
-            db.update_flights_individual_aircraft_batch(aircraft_updates[start:start + CHUNK])
+            db.update_flights_individual_aircraft_batch(aircraft_updates[start : start + CHUNK])
 
-        print(f"  Aircraft individuais criados para {enriched:,} voos "
-              f"({not_found:,} sem match no OpenSky).")
+        print(
+            f"  Aircraft individuais criados para {enriched:,} voos "
+            f"({not_found:,} sem match no OpenSky)."
+        )
 
     # 5. Criar relações NEXT_LEG (voos consecutivos da mesma rota) ──────
     print("Criando relações NEXT_LEG...")
@@ -715,17 +773,20 @@ if __name__ == "__main__":
     if COLLECT_WEATHER:
         # Deduplica aeroportos usados como origem
         airport_set = {}
-        for (icao, dt, lat, lon) in airports_dates_seen:
+        for icao, _, lat, lon in airports_dates_seen:
             if icao not in airport_set:
                 airport_set[icao] = (lat, lon)
 
         # Usar as datas min/max do dataset para pedir tudo de uma vez
         start_dt = datetime.strptime(START_DATE, "%d%m%Y")
-        end_dt   = datetime.strptime(END_DATE,   "%d%m%Y")
+        end_dt = datetime.strptime(END_DATE, "%d%m%Y")
         start_iso = start_dt.strftime("%Y-%m-%d")
-        end_iso   = end_dt.strftime("%Y-%m-%d")
+        end_iso = end_dt.strftime("%Y-%m-%d")
 
-        print(f"\nColetando clima Open-Meteo para {len(airport_set)} aeroportos ({start_iso} a {end_iso})...")
+        print(
+            f"\nColetando clima Open-Meteo para {len(airport_set)} aeroportos "
+            f"({start_iso} a {end_iso})..."
+        )
         clima_total = 0
         for i, (icao, (lat, lon)) in enumerate(sorted(airport_set.items()), 1):
             cnt = db.create_clima_bulk_for_airport(icao, lat, lon, start_iso, end_iso)

@@ -408,4 +408,3 @@ short review. The European Physical Journal Special Topics, 215(1):5–21. DOI:
 Zhou, J., Cui, G., Hu, S., Zhang, Z., Yang, C., Liu, Z., Wang, L., Li, C., and Sun, M.
 (2020). Graph neural networks: A review of methods and applications. AI Open,
 1:57–81. DOI:10.1016/j.aiopen.2021.01.001.
-

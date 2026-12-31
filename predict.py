@@ -16,19 +16,17 @@
 # e via clima/aeroporto.
 
 import argparse
-import sys
 
-import torch
-import torch.nn.functional as F
 import pandas as pd
-import numpy as np
-from torch_geometric.data import HeteroData
+import torch
 from torch_geometric.transforms import ToUndirected
 
 from build_graph import (
-    NEO4J_URI, NEO4J_USER, NEO4J_PASSWORD,
-    FLIGHT_FEAT_COLS, CLIMA_FEAT_COLS,
-    GraphExtractor, build_flight_features, build_clima_features,
+    CLIMA_FEAT_COLS,
+    FLIGHT_FEAT_COLS,
+    GraphExtractor,
+    build_clima_features,
+    build_flight_features,
     scale_features,
 )
 from train import build_model
@@ -103,29 +101,67 @@ def add_future_flights(data, since_date):
 
         # Buscar arestas
         origin_e = extractor.fetch_edges(
-            "ORIGIN", "Flight", "Airport", "flight_id", "icao_code",
-            filter_ids=future_ids_set, filter_label="Flight")
+            "ORIGIN",
+            "Flight",
+            "Airport",
+            "flight_id",
+            "icao_code",
+            filter_ids=future_ids_set,
+            filter_label="Flight",
+        )
         dest_e = extractor.fetch_edges(
-            "DESTINATION", "Flight", "Airport", "flight_id", "icao_code",
-            filter_ids=future_ids_set, filter_label="Flight")
+            "DESTINATION",
+            "Flight",
+            "Airport",
+            "flight_id",
+            "icao_code",
+            filter_ids=future_ids_set,
+            filter_label="Flight",
+        )
         next_leg_e = extractor.fetch_edges(
-            "NEXT_LEG", "Flight", "Flight", "flight_id", "flight_id",
-            filter_ids=future_ids_set, filter_label="Flight")
+            "NEXT_LEG",
+            "Flight",
+            "Flight",
+            "flight_id",
+            "flight_id",
+            filter_ids=future_ids_set,
+            filter_label="Flight",
+        )
         assigned_e = extractor.fetch_edges(
-            "ASSIGNED_TO", "Flight", "Aircraft", "flight_id", "equipment_icao",
-            filter_ids=future_ids_set, filter_label="Flight")
+            "ASSIGNED_TO",
+            "Flight",
+            "Aircraft",
+            "flight_id",
+            "equipment_icao",
+            filter_ids=future_ids_set,
+            filter_label="Flight",
+        )
         weather_e = extractor.fetch_edges(
-            "HAS_ORIGIN_WEATHER", "Flight", "Clima", "flight_id", "clima_id",
-            filter_ids=future_ids_set, filter_label="Flight")
+            "HAS_ORIGIN_WEATHER",
+            "Flight",
+            "Clima",
+            "flight_id",
+            "clima_id",
+            filter_ids=future_ids_set,
+            filter_label="Flight",
+        )
 
         # Novos climas
-        old_clima_ids = set(data["clima"].clima_ids) if hasattr(data["clima"], "clima_ids") else set()
+        old_clima_ids = (
+            set(data["clima"].clima_ids) if hasattr(data["clima"], "clima_ids") else set()
+        )
         needed_clima = set(weather_e["dst_id"]) - old_clima_ids
         if needed_clima:
             new_clima_df = extractor.fetch_clima(clima_ids=needed_clima)
             new_observed = extractor.fetch_edges(
-                "OBSERVED_AT", "Clima", "Airport", "clima_id", "icao_code",
-                filter_ids=needed_clima, filter_label="Clima")
+                "OBSERVED_AT",
+                "Clima",
+                "Airport",
+                "clima_id",
+                "icao_code",
+                filter_ids=needed_clima,
+                filter_label="Clima",
+            )
         else:
             new_clima_df = pd.DataFrame(columns=["clima_id", "temp", "windspeed", "rain", "clouds"])
             new_observed = pd.DataFrame(columns=["src_id", "dst_id"])
@@ -136,12 +172,8 @@ def add_future_flights(data, since_date):
     future_df = build_flight_features(future_df)
     future_X, _ = scale_features(future_df, FLIGHT_FEAT_COLS)
 
-    y_mean = data["flight"].y_mean
-    y_std = data["flight"].y_std
-
     # -- Indices
     n_old = data["flight"].x.shape[0]
-    n_old_clima = data["clima"].x.shape[0]
 
     airport_idx = {code: i for i, code in enumerate(data["airport"].icao)}
     aircraft_idx = {}
@@ -152,7 +184,7 @@ def add_future_flights(data, since_date):
     full_flight_idx = {fid: i for i, fid in enumerate(all_flight_ids)}
 
     all_clima_ids = list(data["clima"].clima_ids) if hasattr(data["clima"], "clima_ids") else []
-    for i, cid in enumerate(new_clima_df["clima_id"] if len(new_clima_df) > 0 else []):
+    for cid in new_clima_df["clima_id"] if len(new_clima_df) > 0 else []:
         all_clima_ids.append(cid)
     full_clima_idx = {cid: i for i, cid in enumerate(all_clima_ids)}
 
@@ -175,44 +207,46 @@ def add_future_flights(data, since_date):
         data[edge_type].edge_index = torch.cat([old_ei, new_ei], dim=1)
 
     # -- Append nos
-    data["flight"].x = torch.cat([
-        data["flight"].x,
-        torch.tensor(future_X, dtype=torch.float)
-    ], dim=0)
+    data["flight"].x = torch.cat(
+        [data["flight"].x, torch.tensor(future_X, dtype=torch.float)], dim=0
+    )
     # y dummy (sera substituido pela previsao)
-    data["flight"].y = torch.cat([
-        data["flight"].y,
-        torch.zeros(len(future_df), dtype=torch.float)
-    ])
-    data["flight"].y_raw = torch.cat([
-        data["flight"].y_raw,
-        torch.zeros(len(future_df), dtype=torch.float)
-    ])
+    data["flight"].y = torch.cat([data["flight"].y, torch.zeros(len(future_df), dtype=torch.float)])
+    data["flight"].y_raw = torch.cat(
+        [data["flight"].y_raw, torch.zeros(len(future_df), dtype=torch.float)]
+    )
     data["flight"].flight_ids = all_flight_ids
 
     if len(new_clima_df) > 0:
         new_clima_df = build_clima_features(new_clima_df)
         new_clima_X, _ = scale_features(new_clima_df, CLIMA_FEAT_COLS)
-        data["clima"].x = torch.cat([
-            data["clima"].x,
-            torch.tensor(new_clima_X, dtype=torch.float)
-        ], dim=0)
+        data["clima"].x = torch.cat(
+            [data["clima"].x, torch.tensor(new_clima_X, dtype=torch.float)], dim=0
+        )
     if hasattr(data["clima"], "clima_ids"):
         data["clima"].clima_ids = all_clima_ids
 
     # -- Append arestas
-    append_edges(("flight", "ORIGIN", "airport"),
-                 edge_tensor(origin_e, full_flight_idx, airport_idx))
-    append_edges(("flight", "DESTINATION", "airport"),
-                 edge_tensor(dest_e, full_flight_idx, airport_idx))
-    append_edges(("flight", "NEXT_LEG", "flight"),
-                 edge_tensor(next_leg_e, full_flight_idx, full_flight_idx))
-    append_edges(("flight", "ASSIGNED_TO", "aircraft"),
-                 edge_tensor(assigned_e, full_flight_idx, aircraft_idx))
-    append_edges(("flight", "HAS_ORIGIN_WEATHER", "clima"),
-                 edge_tensor(weather_e, full_flight_idx, full_clima_idx))
-    append_edges(("clima", "OBSERVED_AT", "airport"),
-                 edge_tensor(new_observed, full_clima_idx, airport_idx))
+    append_edges(
+        ("flight", "ORIGIN", "airport"), edge_tensor(origin_e, full_flight_idx, airport_idx)
+    )
+    append_edges(
+        ("flight", "DESTINATION", "airport"), edge_tensor(dest_e, full_flight_idx, airport_idx)
+    )
+    append_edges(
+        ("flight", "NEXT_LEG", "flight"), edge_tensor(next_leg_e, full_flight_idx, full_flight_idx)
+    )
+    append_edges(
+        ("flight", "ASSIGNED_TO", "aircraft"),
+        edge_tensor(assigned_e, full_flight_idx, aircraft_idx),
+    )
+    append_edges(
+        ("flight", "HAS_ORIGIN_WEATHER", "clima"),
+        edge_tensor(weather_e, full_flight_idx, full_clima_idx),
+    )
+    append_edges(
+        ("clima", "OBSERVED_AT", "airport"), edge_tensor(new_observed, full_clima_idx, airport_idx)
+    )
 
     future_indices = list(range(n_old, n_old + len(future_df)))
     return data, future_indices, future_flight_ids
@@ -228,14 +262,16 @@ def predict(model, data, indices, flight_ids):
     y_std = data["flight"].y_std
 
     results = []
-    for idx, fid in zip(indices, flight_ids):
+    for idx, fid in zip(indices, flight_ids, strict=False):
         pred_min = pred_norm[idx].item() * y_std + y_mean
         actual_raw = data["flight"].y_raw[idx].item()
-        results.append({
-            "flight_id": fid,
-            "predicted_delay_min": round(pred_min, 1),
-            "actual_delay_min": round(actual_raw, 1) if actual_raw != 0.0 else None,
-        })
+        results.append(
+            {
+                "flight_id": fid,
+                "predicted_delay_min": round(pred_min, 1),
+                "actual_delay_min": round(actual_raw, 1) if actual_raw != 0.0 else None,
+            }
+        )
 
     return pd.DataFrame(results)
 
@@ -287,7 +323,7 @@ def main(args):
     if len(results) <= 50:
         print("\n" + results.to_string(index=False))
     else:
-        print(f"\nPrimeiros 20 resultados:")
+        print("\nPrimeiros 20 resultados:")
         print(results.head(20).to_string(index=False))
         print(f"... ({len(results)} voos no total)")
 
@@ -298,7 +334,7 @@ def main(args):
 
     # Stats
     preds = results["predicted_delay_min"]
-    print(f"\nEstatisticas das previsoes:")
+    print("\nEstatisticas das previsoes:")
     print(f"  Media: {preds.mean():.1f} min")
     print(f"  Mediana: {preds.median():.1f} min")
     print(f"  Min: {preds.min():.1f} min  |  Max: {preds.max():.1f} min")
@@ -316,13 +352,22 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Preve atraso de chegada de voos")
     parser.add_argument("--graph", default="graph.pt", help="Grafo de entrada")
     parser.add_argument("--model", default="model.pt", help="Pesos do modelo")
-    parser.add_argument("--model-type", default="gat", choices=["gat", "hgt", "tgn"],
-                        dest="model_type", help="Arquitetura do modelo")
-    parser.add_argument("--flights", default=None,
-                        help="Flight IDs para prever (separados por virgula)")
-    parser.add_argument("--future-since", default=None, dest="future_since",
-                        help="Busca voos futuros no Neo4j desde esta data (ISO)")
-    parser.add_argument("--output", default=None,
-                        help="Salvar previsoes em CSV")
+    parser.add_argument(
+        "--model-type",
+        default="gat",
+        choices=["gat", "hgt", "tgn"],
+        dest="model_type",
+        help="Arquitetura do modelo",
+    )
+    parser.add_argument(
+        "--flights", default=None, help="Flight IDs para prever (separados por virgula)"
+    )
+    parser.add_argument(
+        "--future-since",
+        default=None,
+        dest="future_since",
+        help="Busca voos futuros no Neo4j desde esta data (ISO)",
+    )
+    parser.add_argument("--output", default=None, help="Salvar previsoes em CSV")
     args = parser.parse_args()
     main(args)

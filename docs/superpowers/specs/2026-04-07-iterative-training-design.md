@@ -1,6 +1,6 @@
 # Design: Iterative Per-Airport Training (build_train_iterative.py)
 
-**Date:** 2026-04-07  
+**Date:** 2026-04-07
 **Status:** Approved
 
 ## Context
@@ -16,13 +16,13 @@ The existing `build_train_GAT.py` is a homogeneous prototype that loads the enti
 
 ### Data Loading
 
-**`get_large_airports() → list[str]`**  
+**`get_large_airports() → list[str]`**
 Query Neo4j for airports with `type='large_airport'`. Returns list of IATA codes.
 
-**`get_available_periods(airports) → list[tuple[str, int, int]]`**  
+**`get_available_periods(airports) → list[tuple[str, int, int]]`**
 Query Neo4j for all `(iata_code, year, month)` combinations that have at least one flight departing or arriving at that airport. Returns list of period tuples.
 
-**`build_period_graph(airport, year, month) → HeteroData`**  
+**`build_period_graph(airport, year, month) → HeteroData`**
 Builds a heterogeneous PyG subgraph for the given period. Reuses the existing graph construction logic from `build_train_GAT.py` (node feature engineering, z-score normalization, edge index building). Caller is responsible for deleting the object after use to free RAM.
 
 ### Period Split
@@ -34,12 +34,12 @@ Builds a heterogeneous PyG subgraph for the given period. Reuses the existing gr
 
 ### Models
 
-**GAT (existing)**  
+**GAT (existing)**
 - 2-layer homogeneous GATConv on `(flight, next_leg, flight)` edges only
 - Input: flight node features (3 dims)
 - Hidden: 64, heads: 4
 
-**HGT (new — ported from `train.py`)**  
+**HGT (new — ported from `train.py`)**
 - Linear projections per node type → shared hidden dim (64)
 - 2x HGTConv (in=64, out=64, heads=4)
 - Head: Linear(64→32) → ReLU → Dropout → Linear(32→1)

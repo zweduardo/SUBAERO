@@ -31,8 +31,8 @@ pip install torch torch-geometric neo4j pandas numpy scikit-learn requests
 O Neo4j precisa estar rodando localmente antes de qualquer script do pipeline. A conexão está hardcoded em todos os scripts:
 
 ```python
-NEO4J_URI      = "bolt://192.168.15.118:7687"
-NEO4J_USER     = "neo4j"
+NEO4J_URI = "bolt://192.168.15.118:7687"
+NEO4J_USER = "neo4j"
 NEO4J_PASSWORD = "tcc12345"
 ```
 

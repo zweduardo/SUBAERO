@@ -1,13 +1,15 @@
 # api_calls.py — Chamadas às APIs (VRA / Clima / OpenSky)
-import requests
 import json
+import os
 import time
 
+import requests
 
 # ── Retry helper ────────────────────────────────────────────────────────────
-DEFAULT_TIMEOUT = 30          # segundos por request
-MAX_RETRIES     = 3
-BACKOFF_BASE    = 5           # espera 5s, 10s, 20s …
+DEFAULT_TIMEOUT = 30  # segundos por request
+MAX_RETRIES = 3
+BACKOFF_BASE = 5  # espera 5s, 10s, 20s …
+
 
 def _get_json(url, timeout=DEFAULT_TIMEOUT, retries=MAX_RETRIES):
     """GET com retry + backoff exponencial em caso de timeout/erro de rede."""
@@ -17,20 +19,23 @@ def _get_json(url, timeout=DEFAULT_TIMEOUT, retries=MAX_RETRIES):
             resp = requests.get(url, timeout=timeout)
             resp.raise_for_status()
             return resp.json()
-        except (requests.exceptions.Timeout,
-                requests.exceptions.ConnectionError) as exc:
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as exc:
             last_exc = exc
             wait = BACKOFF_BASE * (2 ** (attempt - 1))
-            print(f"  [retry {attempt}/{retries}] {type(exc).__name__} — "
-                  f"tentando novamente em {wait}s…")
+            print(
+                f"  [retry {attempt}/{retries}] {type(exc).__name__} — "
+                f"tentando novamente em {wait}s…"
+            )
             time.sleep(wait)
         except requests.exceptions.HTTPError as exc:
             if exc.response is not None and exc.response.status_code == 429:
-                wait = BACKOFF_BASE * (2 ** (attempt - 1))
-                print(f"  [retry {attempt}/{retries}] Rate-limited (429) — "
-                      f"tentando novamente em {wait}s…")
-                time.sleep(wait)
                 last_exc = exc
+                wait = BACKOFF_BASE * (2 ** (attempt - 1))
+                print(
+                    f"  [retry {attempt}/{retries}] Rate-limited (429) — "
+                    f"tentando novamente em {wait}s…"
+                )
+                time.sleep(wait)
             else:
                 raise
     raise last_exc  # esgotou retries
@@ -42,6 +47,7 @@ def get_vra_data(date):
     url = f"https://sas.anac.gov.br/sas/vra_api/vra/data?dt_voo={date}"
     return _get_json(url, timeout=60)
 
+
 def get_vra_period_data(start_date, end_date):
     """Retorna voos de um período."""
     url = (
@@ -50,13 +56,14 @@ def get_vra_period_data(start_date, end_date):
     )
     return _get_json(url, timeout=120)
 
+
 def get_vra_aerodromo_data(aerodrome_code):
     """Retorna dados de um aeródromo pelo código ICAO ou IATA."""
     url = (
-        f"https://sas.anac.gov.br/sas/vra_api/aerodromo"
-        f"?sg_aerodromo_icao_ou_iata={aerodrome_code}"
+        f"https://sas.anac.gov.br/sas/vra_api/aerodromo?sg_aerodromo_icao_ou_iata={aerodrome_code}"
     )
     return _get_json(url)
+
 
 def get_vra_airline_data(date, airline_code, origin_code, destination_code, flight_number):
     """Retorna dados de um voo específico."""
@@ -70,6 +77,7 @@ def get_vra_airline_data(date, airline_code, origin_code, destination_code, flig
     )
     return _get_json(url)
 
+
 def get_siros_temp(temporada):
     """Retorna dados SIROS de uma temporada."""
     url = f"https://sas.anac.gov.br/sas/siros_api/ssimfile?ds_temporada={temporada}"
@@ -77,16 +85,17 @@ def get_siros_temp(temporada):
 
 
 # ── Clima (OpenWeatherMap) ──────────────────────────────────────────────────
-import os
+
 API_KEY_CLIMA = os.getenv("API_KEY_CLIMA", "your_openweathermap_api_key_here")
+
 
 def get_clima(lat, lon):
     """Retorna clima atual para uma coordenada."""
     url = (
-        f"https://api.openweathermap.org/data/2.5/weather"
-        f"?lat={lat}&lon={lon}&appid={API_KEY_CLIMA}"
+        f"https://api.openweathermap.org/data/2.5/weather?lat={lat}&lon={lon}&appid={API_KEY_CLIMA}"
     )
     return _get_json(url)
+
 
 def get_clima_period(start_date, end_date, lat, lon):
     """Retorna clima histórico para uma coordenada."""
@@ -95,6 +104,7 @@ def get_clima_period(start_date, end_date, lat, lon):
         f"?lat={lat}&lon={lon}&dt={start_date}&appid={API_KEY_CLIMA}"
     )
     return _get_json(url)
+
 
 def get_clima_historico(lat, lon, unix_timestamp):
     """Retorna clima histórico para uma coordenada num timestamp Unix específico."""
@@ -109,16 +119,17 @@ def get_clima_historico(lat, lon, unix_timestamp):
     # Fallback: retorna o dict inteiro (pode ter "current")
     return data
 
+
 def city_name_to_coordinates(city_name):
     """Converte nome de cidade em coordenadas (lat, lon)."""
     url = (
-        f"http://api.openweathermap.org/geo/1.0/direct"
-        f"?q={city_name}&limit=1&appid={API_KEY_CLIMA}"
+        f"http://api.openweathermap.org/geo/1.0/direct?q={city_name}&limit=1&appid={API_KEY_CLIMA}"
     )
     data = _get_json(url)
     if data:
         return data[0]["lat"], data[0]["lon"]
     return None, None
+
 
 def tratar_clima(clima):
     """Extrai campos relevantes do JSON de clima e retorna dict plano."""
@@ -128,26 +139,41 @@ def tratar_clima(clima):
     weather = weather_list[0]
     main = clima.get("main", {})
     return {
-        "weather":     weather.get("main"),
+        "weather": weather.get("main"),
         "description": weather.get("description"),
-        "temp":        main.get("temp"),
-        "windspeed":   clima.get("wind", {}).get("speed"),
-        "rain":        clima.get("rain", {}).get("1h", 0),
-        "clouds":      clima.get("clouds", {}).get("all", 0),
+        "temp": main.get("temp"),
+        "windspeed": clima.get("wind", {}).get("speed"),
+        "rain": clima.get("rain", {}).get("1h", 0),
+        "clouds": clima.get("clouds", {}).get("all", 0),
     }
 
 
 # ── Open-Meteo (gratuito, sem chave) ────────────────────────────────────────
 # WMO Weather Code → descrição curta
 _WMO_CODES = {
-    0: "Clear sky", 1: "Mainly clear", 2: "Partly cloudy", 3: "Overcast",
-    45: "Fog", 48: "Rime fog",
-    51: "Light drizzle", 53: "Moderate drizzle", 55: "Dense drizzle",
-    61: "Slight rain", 63: "Moderate rain", 65: "Heavy rain",
-    71: "Slight snow", 73: "Moderate snow", 75: "Heavy snow",
-    80: "Slight showers", 81: "Moderate showers", 82: "Violent showers",
-    95: "Thunderstorm", 96: "Thunderstorm + hail", 99: "Thunderstorm + heavy hail",
+    0: "Clear sky",
+    1: "Mainly clear",
+    2: "Partly cloudy",
+    3: "Overcast",
+    45: "Fog",
+    48: "Rime fog",
+    51: "Light drizzle",
+    53: "Moderate drizzle",
+    55: "Dense drizzle",
+    61: "Slight rain",
+    63: "Moderate rain",
+    65: "Heavy rain",
+    71: "Slight snow",
+    73: "Moderate snow",
+    75: "Heavy snow",
+    80: "Slight showers",
+    81: "Moderate showers",
+    82: "Violent showers",
+    95: "Thunderstorm",
+    96: "Thunderstorm + hail",
+    99: "Thunderstorm + heavy hail",
 }
+
 
 def _wmo_to_weather(code):
     """Converte WMO weather code em (weather, description)."""
@@ -171,21 +197,18 @@ def _wmo_to_weather(code):
     return cat, desc
 
 
-
 # ── OpenSky Network ──────────────────────────────────────────────────────────
 # Autenticação OAuth2 (client_credentials).
 # Carrega credenciais de credentials.json se existir.
 
-import os
 
-_OPENSKY_BASE       = "https://opensky-network.org/api"
-_OPENSKY_TOKEN_URL  = (
-    "https://auth.opensky-network.org/auth/realms/opensky-network"
-    "/protocol/openid-connect/token"
+_OPENSKY_BASE = "https://opensky-network.org/api"
+_OPENSKY_AUTH_URL = (
+    "https://auth.opensky-network.org/auth/realms/opensky-network/protocol/openid-connect/token"
 )
-_opensky_token:      str | None = None
-_opensky_token_exp:  float      = 0.0   # unix timestamp de expiração
-_opensky_client_id:  str | None = None
+_opensky_token: str | None = None
+_opensky_token_exp: float = 0.0  # unix timestamp de expiração
+_opensky_client_id: str | None = None
 _opensky_client_sec: str | None = None
 
 
@@ -198,7 +221,7 @@ def load_opensky_credentials(path: str = "credentials.json") -> bool:
     try:
         with open(path, encoding="utf-8") as f:
             creds = json.load(f)
-        _opensky_client_id  = creds["clientId"]
+        _opensky_client_id = creds["clientId"]
         _opensky_client_sec = creds["clientSecret"]
         return True
     except Exception as exc:
@@ -219,17 +242,17 @@ def _opensky_get_token() -> str | None:
         return None
     try:
         resp = requests.post(
-            _OPENSKY_TOKEN_URL,
+            _OPENSKY_AUTH_URL,
             data={
-                "grant_type":    "client_credentials",
-                "client_id":     _opensky_client_id,
+                "grant_type": "client_credentials",
+                "client_id": _opensky_client_id,
                 "client_secret": _opensky_client_sec,
             },
             timeout=15,
         )
         resp.raise_for_status()
         body = resp.json()
-        _opensky_token     = body["access_token"]
+        _opensky_token = body["access_token"]
         _opensky_token_exp = now + body.get("expires_in", 300)
         return _opensky_token
     except Exception as exc:
@@ -246,11 +269,9 @@ def _opensky_get(path: str, params: dict | None = None):
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     url = _OPENSKY_BASE + path
 
-    last_exc = None
     for attempt in range(1, MAX_RETRIES + 1):
         try:
-            resp = requests.get(url, params=params, headers=headers,
-                                timeout=DEFAULT_TIMEOUT)
+            resp = requests.get(url, params=params, headers=headers, timeout=DEFAULT_TIMEOUT)
             if resp.status_code == 404:
                 return None
             if resp.status_code == 429:
@@ -260,12 +281,9 @@ def _opensky_get(path: str, params: dict | None = None):
                 continue
             resp.raise_for_status()
             return resp.json()
-        except (requests.exceptions.Timeout,
-                requests.exceptions.ConnectionError) as exc:
-            last_exc = exc
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as exc:
             wait = BACKOFF_BASE * (2 ** (attempt - 1))
-            print(f"  [OpenSky] {type(exc).__name__} (tentativa {attempt}) — "
-                  f"aguardando {wait}s…")
+            print(f"  [OpenSky] {type(exc).__name__} (tentativa {attempt}) — aguardando {wait}s…")
             time.sleep(wait)
     return None
 
@@ -281,8 +299,7 @@ def get_opensky_flights_by_time(begin_unix: int, end_unix: int) -> list[dict]:
       estArrivalAirport   — ICAO do aeroporto de destino estimado
       firstSeen / lastSeen — unix timestamps
     """
-    data = _opensky_get("/flights/all",
-                        params={"begin": begin_unix, "end": end_unix})
+    data = _opensky_get("/flights/all", params={"begin": begin_unix, "end": end_unix})
     if not data:
         return []
     return data
@@ -317,6 +334,7 @@ def get_opensky_aircraft_age(icao24: str) -> float | None:
     try:
         year = int(str(built)[:4])
         from datetime import datetime
+
         return float(datetime.now().year - year)
     except (ValueError, TypeError):
         return None
@@ -362,6 +380,7 @@ def get_clima_openmeteo(lat, lon, start_date, end_date):
         "timezone": "UTC",
     }
     import requests
+
     for attempt in range(1, 6):
         resp = requests.get(url, params=params, timeout=60)
         if resp.status_code == 429:
@@ -377,18 +396,20 @@ def get_clima_openmeteo(lat, lon, start_date, end_date):
     results = []
     for i, ts in enumerate(times):
         # ts format: '2025-01-01T14:00'
-        date_part = ts[:10]          # 'YYYY-MM-DD'
-        hour_part = ts[11:13]        # 'HH'
+        date_part = ts[:10]  # 'YYYY-MM-DD'
+        hour_part = ts[11:13]  # 'HH'
         wmo = hourly["weathercode"][i]
         cat, desc = _wmo_to_weather(wmo)
-        results.append({
-            "date_iso": date_part,
-            "hour": hour_part,
-            "weather": cat,
-            "description": desc,
-            "temp": hourly["temperature_2m"][i],
-            "windspeed": hourly["windspeed_10m"][i],
-            "rain": hourly["rain"][i] or 0,
-            "clouds": hourly["cloudcover"][i] or 0,
-        })
+        results.append(
+            {
+                "date_iso": date_part,
+                "hour": hour_part,
+                "weather": cat,
+                "description": desc,
+                "temp": hourly["temperature_2m"][i],
+                "windspeed": hourly["windspeed_10m"][i],
+                "rain": hourly["rain"][i] or 0,
+                "clouds": hourly["cloudcover"][i] or 0,
+            }
+        )
     return results

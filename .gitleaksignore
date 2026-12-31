@@ -1,0 +1,2 @@
+# Revoked OpenWeatherMap key in the first commit (history only). Ignores this finding alone.
+cdd0a6cef2e7a15c5ba2e018c531b1318b09e948:api_calls.py:generic-api-key:80

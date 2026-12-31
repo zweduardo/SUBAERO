@@ -23,16 +23,15 @@ import torch
 import torch.nn as nn
 
 from build_train_iterative_rotation import (
-    Neo4jLoader,
-    build_period_graph,
-    FlightHGT,
-    build_model,
-    train_step,
-    evaluate,
-    split_periods,
+    NEO4J_PASSWORD,
     NEO4J_URI,
     NEO4J_USER,
-    NEO4J_PASSWORD,
+    Neo4jLoader,
+    build_model,
+    build_period_graph,
+    evaluate,
+    split_periods,
+    train_step,
 )
 
 # Default airports to hold out — one from each major region of Brazil
@@ -41,19 +40,25 @@ DEFAULT_HOLDOUT = ["MAO", "FOR", "POA", "GYN", "VCP"]
 
 def parse_args():
     p = argparse.ArgumentParser(description="Airport holdout generalization test")
-    p.add_argument("--holdout",   default=",".join(DEFAULT_HOLDOUT),
-                   help="Comma-separated IATA codes to hold out entirely from training")
-    p.add_argument("--epochs",    default=50,    type=int)
-    p.add_argument("--lr",        default=1e-3,  type=float)
-    p.add_argument("--wd",        default=1e-4,  type=float)
-    p.add_argument("--hidden",    default=64,    type=int)
-    p.add_argument("--heads",     default=4,     type=int)
-    p.add_argument("--dropout",   default=0.3,   type=float)
-    p.add_argument("--seed",      default=42,    type=int)
-    p.add_argument("--log-every", default=5,     type=int)
-    p.add_argument("--output",    default="model_holdout_hgt.pt")
-    p.add_argument("--eval-only", action="store_true",
-                   help="Skip training — load existing model and only evaluate on holdout airports")
+    p.add_argument(
+        "--holdout",
+        default=",".join(DEFAULT_HOLDOUT),
+        help="Comma-separated IATA codes to hold out entirely from training",
+    )
+    p.add_argument("--epochs", default=50, type=int)
+    p.add_argument("--lr", default=1e-3, type=float)
+    p.add_argument("--wd", default=1e-4, type=float)
+    p.add_argument("--hidden", default=64, type=int)
+    p.add_argument("--heads", default=4, type=int)
+    p.add_argument("--dropout", default=0.3, type=float)
+    p.add_argument("--seed", default=42, type=int)
+    p.add_argument("--log-every", default=5, type=int)
+    p.add_argument("--output", default="model_holdout_hgt.pt")
+    p.add_argument(
+        "--eval-only",
+        action="store_true",
+        help="Skip training — load existing model and only evaluate on holdout airports",
+    )
     return p.parse_args()
 
 
@@ -78,18 +83,22 @@ def main(args):
         print(f"[data] holdout airports:  {len(holdout_airports)}")
 
         # --- Periods for training set (excludes holdout airports) ---
-        all_periods  = loader.get_available_periods(train_airports)
+        all_periods = loader.get_available_periods(train_airports)
         train_periods, val_periods, test_periods = split_periods(all_periods, seed=args.seed)
         print(f"[split] train={len(train_periods)} val={len(val_periods)} test={len(test_periods)}")
 
         # Save split for reference
         with open("periods_split_holdout.json", "w") as f:
-            json.dump({
-                "holdout_airports": holdout_airports,
-                "train": [list(p) for p in train_periods],
-                "val":   [list(p) for p in val_periods],
-                "test":  [list(p) for p in test_periods],
-            }, f, indent=2)
+            json.dump(
+                {
+                    "holdout_airports": holdout_airports,
+                    "train": [list(p) for p in train_periods],
+                    "val": [list(p) for p in val_periods],
+                    "test": [list(p) for p in test_periods],
+                },
+                f,
+                indent=2,
+            )
 
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         criterion = nn.MSELoss()
@@ -102,10 +111,11 @@ def main(args):
                 if sample_graph is not None:
                     # Force HGT regardless of args
                     class _FakeArgs:
-                        model   = "hgt"
-                        hidden  = args.hidden
-                        heads   = args.heads
+                        model = "hgt"
+                        hidden = args.hidden
+                        heads = args.heads
                         dropout = args.dropout
+
                     model = build_model(_FakeArgs(), sample_graph)
                     del sample_graph
                     break
@@ -148,8 +158,8 @@ def main(args):
 
             # --- Training loop ---
             best_val_mae = float("inf")
-            best_state   = None
-            metrics      = []
+            best_state = None
+            metrics = []
 
             for epoch in range(1, args.epochs + 1):
                 idx_order = list(range(len(train_graphs)))
@@ -167,7 +177,7 @@ def main(args):
 
                 if avg_val_mae < best_val_mae:
                     best_val_mae = avg_val_mae
-                    best_state   = {k: v.cpu().clone() for k, v in model.state_dict().items()}
+                    best_state = {k: v.cpu().clone() for k, v in model.state_dict().items()}
 
                 metrics.append((epoch, avg_train, avg_val_mae))
 
@@ -183,7 +193,10 @@ def main(args):
             model.load_state_dict(best_state)
             test_maes = [evaluate(model, g, criterion, device)[1] for g in test_graphs]
             avg_test_mae = float(np.mean(test_maes)) if test_maes else 0.0
-            print(f"\n[in-distribution] Test MAE (seen airports, unseen months): {avg_test_mae:.1f} min")
+            print(
+                f"\n[in-distribution] Test MAE (seen airports, unseen months): "
+                f"{avg_test_mae:.1f} min"
+            )
             del train_graphs, val_graphs, test_graphs
 
             # Save model and metrics
@@ -208,13 +221,16 @@ def main(args):
                     sample_graph = g
                     break
             if sample_graph is None:
-                raise RuntimeError("No valid holdout period found to initialize model architecture.")
+                raise RuntimeError(
+                    "No valid holdout period found to initialize model architecture."
+                )
 
             class _FakeArgs:
-                model   = "hgt"
-                hidden  = args.hidden
-                heads   = args.heads
+                model = "hgt"
+                hidden = args.hidden
+                heads = args.heads
                 dropout = args.dropout
+
             model = build_model(_FakeArgs(), sample_graph)
             del sample_graph
 
@@ -241,10 +257,15 @@ def main(args):
             iata, year, month = period
             n_flights = g["flight"].x.shape[0]
             _, mae = evaluate(model, g, criterion, device)
-            holdout_results.append({
-                "iata": iata, "year": year, "month": month,
-                "n_flights": n_flights, "mae_min": mae,
-            })
+            holdout_results.append(
+                {
+                    "iata": iata,
+                    "year": year,
+                    "month": month,
+                    "n_flights": n_flights,
+                    "mae_min": mae,
+                }
+            )
             print(f"  {iata} {year}-{month:02d}: MAE={mae:.1f} min  ({n_flights} flights)")
 
         if skipped:
@@ -261,8 +282,10 @@ def main(args):
             by_iata.setdefault(r["iata"], []).append(r["mae_min"])
         for iata in sorted(by_iata):
             maes = by_iata[iata]
-            print(f"  {iata}: MAE={np.mean(maes):.1f} min  ({len(maes)} periods, "
-                  f"min={min(maes):.1f}, max={max(maes):.1f})")
+            print(
+                f"  {iata}: MAE={np.mean(maes):.1f} min  ({len(maes)} periods, "
+                f"min={min(maes):.1f}, max={max(maes):.1f})"
+            )
 
         overall_mae = float(np.mean([r["mae_min"] for r in holdout_results]))
         print(f"\n[result] MAE on holdout airports (never seen): {overall_mae:.1f} min")
@@ -272,7 +295,7 @@ def main(args):
         # Save holdout results
         out_csv = args.output.replace(".pt", "_holdout_results.csv")
         with open(out_csv, "w", newline="") as f:
-            writer = csv.DictWriter(f, fieldnames=["iata","year","month","n_flights","mae_min"])
+            writer = csv.DictWriter(f, fieldnames=["iata", "year", "month", "n_flights", "mae_min"])
             writer.writeheader()
             writer.writerows(holdout_results)
         print(f"[output] holdout results saved to '{out_csv}'")

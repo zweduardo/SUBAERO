@@ -17,11 +17,12 @@
 #   python create_next_rotation.py --since 2026-01-01  → só voos após a data
 
 import argparse
+import os
+
 from neo4j import GraphDatabase
 
-import os
-NEO4J_URI      = os.getenv("NEO4J_URI", "bolt://localhost:7687")
-NEO4J_USER     = os.getenv("NEO4J_USER", "neo4j")
+NEO4J_URI = os.getenv("NEO4J_URI", "bolt://localhost:7687")
+NEO4J_USER = os.getenv("NEO4J_USER", "neo4j")
 NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "password")
 
 BATCH_SIZE = 500  # equipamentos processados por transação
@@ -29,9 +30,7 @@ BATCH_SIZE = 500  # equipamentos processados por transação
 
 class Neo4jDB:
     def __init__(self):
-        self.driver = GraphDatabase.driver(
-            NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD)
-        )
+        self.driver = GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD))
 
     def close(self):
         self.driver.close()
@@ -127,18 +126,18 @@ class Neo4jDB:
                     "CREATE INDEX IF NOT EXISTS FOR (f:Flight) "
                     "ON (f.equipment_icao, f.scheduled_departure)"
                 )
-            except Exception:
-                pass  # já existe
+            except Exception as exc:
+                print(f"  Índice ignorado (provavelmente já existe): {exc}")
 
 
 def main():
     parser = argparse.ArgumentParser(
         description="Cria arestas NEXT_ROTATION entre voos consecutivos do mesmo equipamento"
     )
-    parser.add_argument("--dry-run", action="store_true",
-                        help="Conta pares sem criar arestas")
-    parser.add_argument("--since", default=None,
-                        help="Processa apenas voos a partir dessa data (YYYY-MM-DD)")
+    parser.add_argument("--dry-run", action="store_true", help="Conta pares sem criar arestas")
+    parser.add_argument(
+        "--since", default=None, help="Processa apenas voos a partir dessa data (YYYY-MM-DD)"
+    )
     args = parser.parse_args()
 
     db = Neo4jDB()
@@ -171,7 +170,7 @@ def main():
             total_created += n
             print(f"  [{i:3d}/{len(types)}] {equip:8s}  ->{n:,} arestas")
 
-        print(f"\n[3/3] Concluído.")
+        print("\n[3/3] Concluído.")
         print(f"  Arestas NEXT_ROTATION criadas: {total_created:,}")
         print(f"  Total agora no banco          : {db.count_existing():,}")
 

@@ -13,17 +13,19 @@
 
 import argparse
 import io
-import requests
-import pandas as pd
-from datetime import datetime
-from neo4j import GraphDatabase
 
 # ═══════════════════════════════════════════════════════════════════════════
 #  Config
 # ═══════════════════════════════════════════════════════════════════════════
 import os
-NEO4J_URI      = os.getenv("NEO4J_URI", "bolt://localhost:7687")
-NEO4J_USER     = os.getenv("NEO4J_USER", "neo4j")
+from datetime import datetime
+
+import pandas as pd
+import requests
+from neo4j import GraphDatabase
+
+NEO4J_URI = os.getenv("NEO4J_URI", "bolt://localhost:7687")
+NEO4J_USER = os.getenv("NEO4J_USER", "neo4j")
 NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "password")
 
 CURRENT_YEAR = datetime.now().year
@@ -32,46 +34,91 @@ RAB_URL = "https://sistemas.anac.gov.br/dadosabertos/Aeronaves/RAB/dados_aeronav
 
 # Companhias low-cost (código ICAO VRA)
 LOW_COST_AIRLINES = {
-    "GLO",   # GOL
-    "AZU",   # Azul
-    "ONE",   # MAP Linhas Aéreas
-    "PTB",   # Passaredo / Voepass
-    "CGH",   # Voepass
-    "TWO",   # Two Flex
-    "JJE",   # JetSMART Brasil
-    "OKJ",   # Sky Airline
-    "MOH",   # Mooah
-    "VRG",   # Varig (histórico, GOL)
+    "GLO",  # GOL
+    "AZU",  # Azul
+    "ONE",  # MAP Linhas Aéreas
+    "PTB",  # Passaredo / Voepass
+    "CGH",  # Voepass
+    "TWO",  # Two Flex
+    "JJE",  # JetSMART Brasil
+    "OKJ",  # Sky Airline
+    "MOH",  # Mooah
+    "VRG",  # Varig (histórico, GOL)
 }
 
 # Fallback: ano de início de produção por tipo ICAO
 TYPE_INTRO_YEAR: dict[str, int] = {
-    "B735": 1988, "B737": 1968, "B738": 1998, "B739": 2000,
-    "B38M": 2017, "B39M": 2019,
-    "B752": 1983, "B753": 1985,
-    "B762": 1981, "B763": 1982, "B764": 1997,
-    "B772": 1995, "B77W": 2004, "B77L": 2004,
-    "B788": 2011, "B789": 2013, "B78X": 2017,
-    "A306": 1974, "A310": 1983,
-    "A318": 2003, "A319": 1995, "A320": 1988, "A321": 1994,
-    "A19N": 2016, "A20N": 2016, "A21N": 2017,
-    "A332": 1994, "A333": 1994,
-    "A342": 1991, "A343": 1993, "A345": 2002, "A346": 2004,
-    "A359": 2014, "A35K": 2018, "A388": 2007,
-    "E170": 2004, "E175": 2005, "E190": 2004, "E195": 2006,
-    "E7W5": 2018, "E290": 2018, "E295": 2021,
-    "ERJ": 1989, "E135": 1999, "E140": 2001, "E145": 1996,
-    "AT45": 1984, "AT72": 1989, "AT76": 1997,
-    "CRJ2": 1992, "CRJ7": 2001, "CRJ9": 2001, "CRJX": 2007,
-    "DH8A": 1984, "DH8B": 1989, "DH8C": 1994, "DH8D": 2000,
-    "C208": 1984, "C172": 1956, "C152": 1977,
-    "BE20": 1974, "BE9L": 1979, "PC12": 1991, "SF34": 1983,
+    "B735": 1988,
+    "B737": 1968,
+    "B738": 1998,
+    "B739": 2000,
+    "B38M": 2017,
+    "B39M": 2019,
+    "B752": 1983,
+    "B753": 1985,
+    "B762": 1981,
+    "B763": 1982,
+    "B764": 1997,
+    "B772": 1995,
+    "B77W": 2004,
+    "B77L": 2004,
+    "B788": 2011,
+    "B789": 2013,
+    "B78X": 2017,
+    "A306": 1974,
+    "A310": 1983,
+    "A318": 2003,
+    "A319": 1995,
+    "A320": 1988,
+    "A321": 1994,
+    "A19N": 2016,
+    "A20N": 2016,
+    "A21N": 2017,
+    "A332": 1994,
+    "A333": 1994,
+    "A342": 1991,
+    "A343": 1993,
+    "A345": 2002,
+    "A346": 2004,
+    "A359": 2014,
+    "A35K": 2018,
+    "A388": 2007,
+    "E170": 2004,
+    "E175": 2005,
+    "E190": 2004,
+    "E195": 2006,
+    "E7W5": 2018,
+    "E290": 2018,
+    "E295": 2021,
+    "ERJ": 1989,
+    "E135": 1999,
+    "E140": 2001,
+    "E145": 1996,
+    "AT45": 1984,
+    "AT72": 1989,
+    "AT76": 1997,
+    "CRJ2": 1992,
+    "CRJ7": 2001,
+    "CRJ9": 2001,
+    "CRJX": 2007,
+    "DH8A": 1984,
+    "DH8B": 1989,
+    "DH8C": 1994,
+    "DH8D": 2000,
+    "C208": 1984,
+    "C172": 1956,
+    "C152": 1977,
+    "BE20": 1974,
+    "BE9L": 1979,
+    "PC12": 1991,
+    "SF34": 1983,
 }
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 #  Migração: Aircraft nodes por (airline × tipo)
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 def migrate_to_airline_aircraft(driver, dry_run: bool = False):
     """
@@ -97,12 +144,14 @@ def migrate_to_airline_aircraft(driver, dry_run: bool = False):
         for p in pairs[:20]:
             print(f"    {p['airline']}_{p['equip']}")
         if len(pairs) > 20:
-            print(f"    ... e mais {len(pairs)-20}")
+            print(f"    ... e mais {len(pairs) - 20}")
         return
 
     # 1. Cria novos Aircraft nodes por (airline × tipo)
-    rows = [{"nk": f"{p['airline']}_{p['equip']}", "airline": p["airline"], "equip": p["equip"]}
-            for p in pairs]
+    rows = [
+        {"nk": f"{p['airline']}_{p['equip']}", "airline": p["airline"], "equip": p["equip"]}
+        for p in pairs
+    ]
     with driver.session() as s:
         s.run(
             """
@@ -155,12 +204,13 @@ def migrate_to_airline_aircraft(driver, dry_run: bool = False):
 #  Camada 1: ANAC RAB
 # ═══════════════════════════════════════════════════════════════════════════
 
+
 def fetch_rab_age_by_type(timeout: int = 60) -> dict[str, float]:
     """
     Baixa o RAB da ANAC e retorna dict {equipment_icao → idade_média_anos}
     calculada sobre a frota ativa registrada no Brasil.
     """
-    print(f"  Baixando RAB da ANAC...")
+    print("  Baixando RAB da ANAC...")
     try:
         resp = requests.get(RAB_URL, timeout=timeout)
         resp.raise_for_status()
@@ -173,14 +223,17 @@ def fetch_rab_age_by_type(timeout: int = 60) -> dict[str, float]:
                 try:
                     candidate = pd.read_csv(
                         io.StringIO(raw.decode(enc, errors="replace")),
-                        sep=";", dtype=str, low_memory=False,
+                        sep=";",
+                        dtype=str,
+                        low_memory=False,
                         skiprows=skip,
                     )
                     # Considera válido se tiver pelo menos 5 colunas e mais de 100 linhas
                     if candidate.shape[1] >= 5 and len(candidate) > 100:
                         df = candidate
                         break
-                except Exception:
+                except Exception as exc:
+                    print(f"  Tentativa de leitura falhou: {exc}")
                     continue
             if df is not None:
                 break
@@ -196,8 +249,8 @@ def fetch_rab_age_by_type(timeout: int = 60) -> dict[str, float]:
 
     df.columns = [c.strip().upper() for c in df.columns]
 
-    col_type   = next((c for c in df.columns if "ICAO" in c and "TIPO" in c), None)
-    col_year   = next((c for c in df.columns if "ANO"  in c and "FABRIC" in c), None)
+    col_type = next((c for c in df.columns if "ICAO" in c and "TIPO" in c), None)
+    col_year = next((c for c in df.columns if "ANO" in c and "FABRIC" in c), None)
     col_cancel = next((c for c in df.columns if "CANCEL" in c), None)
 
     if not col_type or not col_year:
@@ -222,6 +275,7 @@ def fetch_rab_age_by_type(timeout: int = 60) -> dict[str, float]:
 #  Camada 2: fallback estático
 # ═══════════════════════════════════════════════════════════════════════════
 
+
 def static_age(equip: str) -> float | None:
     intro = TYPE_INTRO_YEAR.get(equip.upper())
     if intro is None:
@@ -232,6 +286,7 @@ def static_age(equip: str) -> float | None:
 # ═══════════════════════════════════════════════════════════════════════════
 #  Neo4j: busca + gravação
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 def get_aircraft_airline_types(driver) -> list[dict]:
     """Retorna lista de {node_key, airline_code, equipment_icao} para todos Aircraft."""
@@ -247,8 +302,9 @@ def get_aircraft_airline_types(driver) -> list[dict]:
         ).data()
 
 
-def update_aircraft_ages(driver, aircraft_list: list[dict],
-                         age_map: dict[str, float], dry_run: bool = False):
+def update_aircraft_ages(
+    driver, aircraft_list: list[dict], age_map: dict[str, float], dry_run: bool = False
+):
     """
     Grava em cada Aircraft node:
       - generation_age_years  (por tipo, do RAB ou fallback)
@@ -257,23 +313,25 @@ def update_aircraft_ages(driver, aircraft_list: list[dict],
     rows = []
     not_found = []
     for ac in aircraft_list:
-        equip   = (ac["equipment_icao"] or "").upper()
+        equip = (ac["equipment_icao"] or "").upper()
         airline = ac["airline_code"] or ""
-        nk      = ac["node_key"]
+        nk = ac["node_key"]
 
         age = age_map.get(equip)
         if age is None:
             not_found.append(equip)
 
-        rows.append({
-            "node_key":    nk,
-            "age":         age,
-            "is_low_cost": 1.0 if airline in LOW_COST_AIRLINES else 0.0,
-        })
+        rows.append(
+            {
+                "node_key": nk,
+                "age": age,
+                "is_low_cost": 1.0 if airline in LOW_COST_AIRLINES else 0.0,
+            }
+        )
 
     # Fallback global para tipos sem dados
     known_ages = [r["age"] for r in rows if r["age"] is not None]
-    fallback   = round(sum(known_ages) / len(known_ages), 1) if known_ages else 15.0
+    fallback = round(sum(known_ages) / len(known_ages), 1) if known_ages else 15.0
     for r in rows:
         if r["age"] is None:
             r["age"] = fallback
@@ -283,10 +341,13 @@ def update_aircraft_ages(driver, aircraft_list: list[dict],
         for r in sorted(rows, key=lambda x: x["node_key"])[:20]:
             print(f"    {r['node_key']:20s}  age={r['age']:5.1f}  low_cost={int(r['is_low_cost'])}")
         if len(rows) > 20:
-            print(f"    ... e mais {len(rows)-20}")
+            print(f"    ... e mais {len(rows) - 20}")
         if not_found:
             tipos_uniq = sorted(set(not_found))
-            print(f"  AVISO: {len(tipos_uniq)} tipo(s) sem RAB/fallback → usaram media {fallback}a: {tipos_uniq}")
+            print(
+                f"  AVISO: {len(tipos_uniq)} tipo(s) sem RAB/fallback → usaram media "
+                f"{fallback}a: {tipos_uniq}"
+            )
         return
 
     with driver.session() as s:
@@ -308,14 +369,17 @@ def update_aircraft_ages(driver, aircraft_list: list[dict],
 #  Main
 # ═══════════════════════════════════════════════════════════════════════════
 
+
 def main():
     parser = argparse.ArgumentParser(
         description="Migra Aircraft para airline×tipo e enriquece com age + is_low_cost"
     )
-    parser.add_argument("--dry-run", action="store_true",
-                        help="Imprime valores sem gravar no Neo4j")
-    parser.add_argument("--skip-migration", action="store_true",
-                        help="Pula a migração (já feita anteriormente)")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="Imprime valores sem gravar no Neo4j"
+    )
+    parser.add_argument(
+        "--skip-migration", action="store_true", help="Pula a migração (já feita anteriormente)"
+    )
     args = parser.parse_args()
 
     driver = GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD))
@@ -351,14 +415,14 @@ def main():
         # Resumo
         ages = list(age_map.values())
         low_cost = sum(1 for ac in aircraft_list if ac.get("airline_code") in LOW_COST_AIRLINES)
-        print(f"\nResumo:")
+        print("\nResumo:")
         print(f"  Aircraft nodes     : {len(aircraft_list)}")
         print(f"  Low-cost           : {low_cost}")
         print(f"  Legacy/cargo       : {len(aircraft_list) - low_cost}")
         if ages:
             print(f"  Idade mín (tipo)   : {min(ages):.1f} anos")
             print(f"  Idade máx (tipo)   : {max(ages):.1f} anos")
-            print(f"  Idade média (tipo) : {sum(ages)/len(ages):.1f} anos")
+            print(f"  Idade média (tipo) : {sum(ages) / len(ages):.1f} anos")
 
     finally:
         driver.close()

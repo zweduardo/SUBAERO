@@ -21,27 +21,26 @@
 #   pip install torch torch-geometric neo4j pandas scikit-learn
 
 import argparse
-import math
-from datetime import datetime, timezone
-
-import torch
-import pandas as pd
-import numpy as np
-from neo4j import GraphDatabase
-from torch_geometric.data import HeteroData
-from torch_geometric.transforms import ToUndirected
-from sklearn.preprocessing import StandardScaler
-
 
 # ═══════════════════════════════════════════════════════════════════════════
 #  Config
 # ═══════════════════════════════════════════════════════════════════════════
 import os
-NEO4J_URI      = os.getenv("NEO4J_URI", "bolt://localhost:7687")
-NEO4J_USER     = os.getenv("NEO4J_USER", "neo4j")
+from datetime import datetime
+
+import numpy as np
+import pandas as pd
+import torch
+from neo4j import GraphDatabase
+from sklearn.preprocessing import StandardScaler
+from torch_geometric.data import HeteroData
+from torch_geometric.transforms import ToUndirected
+
+NEO4J_URI = os.getenv("NEO4J_URI", "bolt://localhost:7687")
+NEO4J_USER = os.getenv("NEO4J_USER", "neo4j")
 NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "password")
 
-OUTPUT_PATH    = "graph.pt"   # arquivo salvo
+OUTPUT_PATH = "graph.pt"  # arquivo salvo
 
 # Top 15 aeroportos brasileiros por volume de tráfego comercial (ANAC)
 # Usado pelo flag --filter-airports para reduzir o grafo e economizar RAM.
@@ -65,10 +64,10 @@ MAJOR_AIRPORTS = {
 }
 
 # Features usadas por tipo de nó (devem estar no Neo4j)
-FLIGHT_FEAT_COLS   = ["hour_dep", "duration_min", "delay_dep_min_clipped"]
-AIRPORT_FEAT_COLS  = ["latitude", "longitude", "elevation"]
-AIRCRAFT_FEAT_COLS = ["generation_age_years", "is_low_cost"]   # por (airline × tipo)
-CLIMA_FEAT_COLS    = ["temp", "windspeed", "rain", "clouds"]
+FLIGHT_FEAT_COLS = ["hour_dep", "duration_min", "delay_dep_min_clipped"]
+AIRPORT_FEAT_COLS = ["latitude", "longitude", "elevation"]
+AIRCRAFT_FEAT_COLS = ["generation_age_years", "is_low_cost"]  # por (airline × tipo)
+CLIMA_FEAT_COLS = ["temp", "windspeed", "rain", "clouds"]
 
 TARGET_COL = "delay_arrival_min"
 
@@ -78,9 +77,7 @@ TARGET_COL = "delay_arrival_min"
 # ═══════════════════════════════════════════════════════════════════════════
 class GraphExtractor:
     def __init__(self):
-        self.driver = GraphDatabase.driver(
-            NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD)
-        )
+        self.driver = GraphDatabase.driver(NEO4J_URI, auth=(NEO4J_USER, NEO4J_PASSWORD))
 
     def close(self):
         self.driver.close()
@@ -91,9 +88,18 @@ class GraphExtractor:
 
     # ── Nós ────────────────────────────────────────────────────────────────
 
-    def fetch_flights(self, sample=None, since=None, until=None, airports=None,
-                      airlines=None, domestic_only=False, international_only=False,
-                      equipment_types=None, status_list=None):
+    def fetch_flights(
+        self,
+        sample=None,
+        since=None,
+        until=None,
+        airports=None,
+        airlines=None,
+        domestic_only=False,
+        international_only=False,
+        equipment_types=None,
+        status_list=None,
+    ):
         """
         Retorna todos os voos que tem delay_arrival_min definido.
         Se sample for passado, amostra por AERONAVE (preserva cadeias NEXT_LEG)
@@ -161,7 +167,9 @@ class GraphExtractor:
                 where_parts.append("f.origin_code STARTS WITH 'SB'")
                 where_parts.append("f.destination_code STARTS WITH 'SB'")
             if international_only:
-                where_parts.append("NOT (f.origin_code STARTS WITH 'SB' AND f.destination_code STARTS WITH 'SB')")
+                where_parts.append(
+                    "NOT (f.origin_code STARTS WITH 'SB' AND f.destination_code STARTS WITH 'SB')"
+                )
             if equipment_types:
                 where_parts.append("f.equipment_icao IN $equipment_types")
                 params["equipment_types"] = list(equipment_types)
@@ -172,7 +180,8 @@ class GraphExtractor:
             airport_match = (
                 "\n                MATCH (f)-[:ORIGIN]->(orig:Airport)"
                 "\n                MATCH (f)-[:DESTINATION]->(dest:Airport)"
-                if airports else ""
+                if airports
+                else ""
             )
             query = f"""
                 MATCH (f:Flight)
@@ -214,8 +223,15 @@ class GraphExtractor:
         Esses voos servem como contexto temporal sem serem treinados.
         """
         if not primary_flight_ids:
-            return pd.DataFrame(columns=["flight_id", "sched_dep", "sched_arr",
-                                         "delay_dep_min", "delay_arrival_min"])
+            return pd.DataFrame(
+                columns=[
+                    "flight_id",
+                    "sched_dep",
+                    "sched_arr",
+                    "delay_dep_min",
+                    "delay_arrival_min",
+                ]
+            )
         print("  Buscando voos ancora (predecessores NEXT_LEG)...")
         rows = self._run(
             """
@@ -237,8 +253,15 @@ class GraphExtractor:
         )
         df = pd.DataFrame(rows)
         if df.empty:
-            df = pd.DataFrame(columns=["flight_id", "sched_dep", "sched_arr",
-                                       "delay_dep_min", "delay_arrival_min"])
+            df = pd.DataFrame(
+                columns=[
+                    "flight_id",
+                    "sched_dep",
+                    "sched_arr",
+                    "delay_dep_min",
+                    "delay_arrival_min",
+                ]
+            )
         print(f"    {len(df)} voos âncora encontrados.")
         return df
 
@@ -276,7 +299,7 @@ class GraphExtractor:
         )
         df = pd.DataFrame(rows)
         low = int(df["is_low_cost"].fillna(0).sum()) if "is_low_cost" in df.columns else "?"
-        print(f"    {len(df)} Aircraft nodes ({low} low-cost, {len(df)-low} legacy/cargo).")
+        print(f"    {len(df)} Aircraft nodes ({low} low-cost, {len(df) - low} legacy/cargo).")
         return df
 
     def fetch_clima(self, clima_ids=None):
@@ -315,18 +338,19 @@ class GraphExtractor:
 
     # ── Arestas ────────────────────────────────────────────────────────────
 
-    def fetch_edges(self, rel_type, src_label, dst_label, src_key, dst_key,
-                    filter_ids=None, filter_label=None):
+    def fetch_edges(
+        self, rel_type, src_label, dst_label, src_key, dst_key, filter_ids=None, filter_label=None
+    ):
         """
         Busca arestas genéricas retornando par (src_id, dst_id).
         Se filter_ids for passado, filtra arestas onde o no de filter_label
         tem ID na lista (para PoC com subconjunto de voos).
         """
         prop_src = {
-            "Flight":   "f.flight_id",
-            "Airport":  "a.icao_code",
+            "Flight": "f.flight_id",
+            "Airport": "a.icao_code",
             "Aircraft": "ac.node_key",
-            "Clima":    "c.clima_id",
+            "Clima": "c.clima_id",
         }
 
         aliases = {"Flight": "f", "Airport": "a", "Aircraft": "ac", "Clima": "c"}
@@ -344,7 +368,7 @@ class GraphExtractor:
         if filter_ids is not None and filter_label:
             # Filtrar pelo source
             filter_alias = s_alias if filter_label == src_label else d_alias
-            filter_field = prop_src[filter_label].split('.')[1]
+            filter_field = prop_src[filter_label].split(".")[1]
             where_clause = f"WHERE {filter_alias}.{filter_field} IN $filter_ids"
             params["filter_ids"] = list(filter_ids)
 
@@ -364,6 +388,7 @@ class GraphExtractor:
 # ═══════════════════════════════════════════════════════════════════════════
 #  Feature engineering
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 def _parse_iso(s):
     """Converte string ISO 8601 em datetime (retorna None em falha)."""
@@ -386,13 +411,10 @@ def build_flight_features(df):
     sched_arr = df["sched_arr"].apply(_parse_iso)
 
     df = df.copy()
-    df["hour_dep"] = sched_dep.apply(
-        lambda dt: dt.hour if dt is not None else float("nan")
-    )
+    df["hour_dep"] = sched_dep.apply(lambda dt: dt.hour if dt is not None else float("nan"))
     df["duration_min"] = [
-        (arr - dep).total_seconds() / 60.0
-        if dep is not None and arr is not None else float("nan")
-        for dep, arr in zip(sched_dep, sched_arr)
+        (arr - dep).total_seconds() / 60.0 if dep is not None and arr is not None else float("nan")
+        for dep, arr in zip(sched_dep, sched_arr, strict=False)
     ]
     df["delay_dep_min_clipped"] = df["delay_dep_min"].clip(-30, 300)
 
@@ -422,7 +444,9 @@ def build_aircraft_features(df):
         df[col] = pd.to_numeric(df[col], errors="coerce")
     if "generation_age_years" in df.columns:
         med = df["generation_age_years"].median()
-        df["generation_age_years"] = df["generation_age_years"].fillna(med if not pd.isna(med) else 15.0)
+        df["generation_age_years"] = df["generation_age_years"].fillna(
+            med if not pd.isna(med) else 15.0
+        )
     if "is_low_cost" in df.columns:
         df["is_low_cost"] = df["is_low_cost"].fillna(0.0)
     return df
@@ -454,14 +478,31 @@ def scale_features(df, cols, scaler=None):
 #  Construção do HeteroData
 # ═══════════════════════════════════════════════════════════════════════════
 
-def build_hetero_graph(extractor: GraphExtractor, sample=None, since=None, until=None, airports=None,
-                       airlines=None, domestic_only=False, international_only=False,
-                       equipment_types=None, status_list=None) -> HeteroData:
+
+def build_hetero_graph(
+    extractor: GraphExtractor,
+    sample=None,
+    since=None,
+    until=None,
+    airports=None,
+    airlines=None,
+    domestic_only=False,
+    international_only=False,
+    equipment_types=None,
+    status_list=None,
+) -> HeteroData:
     print("\n[1/3] Extraindo nos do Neo4j...")
-    flights_df = extractor.fetch_flights(sample=sample, since=since, until=until, airports=airports,
-                                         airlines=airlines, domestic_only=domestic_only,
-                                         international_only=international_only,
-                                         equipment_types=equipment_types, status_list=status_list)
+    flights_df = extractor.fetch_flights(
+        sample=sample,
+        since=since,
+        until=until,
+        airports=airports,
+        airlines=airlines,
+        domestic_only=domestic_only,
+        international_only=international_only,
+        equipment_types=equipment_types,
+        status_list=status_list,
+    )
     primary_flight_ids = set(flights_df["flight_id"])
 
     # Busca ancoras NEXT_LEG quando filtrando por periodo
@@ -481,18 +522,60 @@ def build_hetero_graph(extractor: GraphExtractor, sample=None, since=None, until
 
     print("\n[2/3] Extraindo arestas do Neo4j...")
     flt = ("Flight", flight_ids) if flight_ids else (None, None)
-    origin_edges      = extractor.fetch_edges("ORIGIN",             "Flight",  "Airport",  "flight_id", "icao_code",
-                                              filter_ids=flt[1], filter_label=flt[0])
-    dest_edges        = extractor.fetch_edges("DESTINATION",        "Flight",  "Airport",  "flight_id", "icao_code",
-                                              filter_ids=flt[1], filter_label=flt[0])
-    next_leg_edges    = extractor.fetch_edges("NEXT_LEG",           "Flight",  "Flight",   "flight_id", "flight_id",
-                                              filter_ids=flt[1], filter_label=flt[0])
-    next_rot_edges    = extractor.fetch_edges("NEXT_ROTATION",      "Flight",  "Flight",   "flight_id", "flight_id",
-                                              filter_ids=flt[1], filter_label=flt[0])
-    assigned_edges    = extractor.fetch_edges("ASSIGNED_TO",        "Flight",  "Aircraft", "flight_id", "node_key",
-                                              filter_ids=flt[1], filter_label=flt[0])
-    has_weather_edges = extractor.fetch_edges("HAS_ORIGIN_WEATHER", "Flight",  "Clima",    "flight_id", "clima_id",
-                                              filter_ids=flt[1], filter_label=flt[0])
+    origin_edges = extractor.fetch_edges(
+        "ORIGIN",
+        "Flight",
+        "Airport",
+        "flight_id",
+        "icao_code",
+        filter_ids=flt[1],
+        filter_label=flt[0],
+    )
+    dest_edges = extractor.fetch_edges(
+        "DESTINATION",
+        "Flight",
+        "Airport",
+        "flight_id",
+        "icao_code",
+        filter_ids=flt[1],
+        filter_label=flt[0],
+    )
+    next_leg_edges = extractor.fetch_edges(
+        "NEXT_LEG",
+        "Flight",
+        "Flight",
+        "flight_id",
+        "flight_id",
+        filter_ids=flt[1],
+        filter_label=flt[0],
+    )
+    next_rot_edges = extractor.fetch_edges(
+        "NEXT_ROTATION",
+        "Flight",
+        "Flight",
+        "flight_id",
+        "flight_id",
+        filter_ids=flt[1],
+        filter_label=flt[0],
+    )
+    assigned_edges = extractor.fetch_edges(
+        "ASSIGNED_TO",
+        "Flight",
+        "Aircraft",
+        "flight_id",
+        "node_key",
+        filter_ids=flt[1],
+        filter_label=flt[0],
+    )
+    has_weather_edges = extractor.fetch_edges(
+        "HAS_ORIGIN_WEATHER",
+        "Flight",
+        "Clima",
+        "flight_id",
+        "clima_id",
+        filter_ids=flt[1],
+        filter_label=flt[0],
+    )
 
     # Carrega apenas os climas referenciados pelos voos selecionados
     clima_ids_needed = set(has_weather_edges["dst_id"]) if len(has_weather_edges) > 0 else set()
@@ -503,16 +586,23 @@ def build_hetero_graph(extractor: GraphExtractor, sample=None, since=None, until
 
     # OBSERVED_AT: filtra pelos climas que realmente temos
     clima_id_set = set(clima_df["clima_id"])
-    observed_edges    = extractor.fetch_edges("OBSERVED_AT",        "Clima",   "Airport",  "clima_id",  "icao_code",
-                                              filter_ids=clima_id_set, filter_label="Clima")
+    observed_edges = extractor.fetch_edges(
+        "OBSERVED_AT",
+        "Clima",
+        "Airport",
+        "clima_id",
+        "icao_code",
+        filter_ids=clima_id_set,
+        filter_label="Clima",
+    )
 
     print("\n[3/3] Construindo HeteroData...")
 
     # ── Índices locais (string → int) ──────────────────────────────────
-    flight_idx   = {fid: i for i, fid in enumerate(flights_df["flight_id"])}
-    airport_idx  = {code: i for i, code in enumerate(airports_df["icao_code"])}
+    flight_idx = {fid: i for i, fid in enumerate(flights_df["flight_id"])}
+    airport_idx = {code: i for i, code in enumerate(airports_df["icao_code"])}
     aircraft_idx = {key: i for i, key in enumerate(aircraft_df["node_key"])}
-    clima_idx    = {cid: i for i, cid in enumerate(clima_df["clima_id"])}
+    clima_idx = {cid: i for i, cid in enumerate(clima_df["clima_id"])}
 
     def edge_tensor(df_edges, src_map, dst_map):
         """Converte DataFrame (src_id, dst_id) em tensor [2, E] filtrando IDs desconhecidos.
@@ -533,15 +623,15 @@ def build_hetero_graph(extractor: GraphExtractor, sample=None, since=None, until
         return torch.from_numpy(np.stack([src_ids[mask], dst_ids[mask]]))
 
     # ── Feature engineering ─────────────────────────────────────────────
-    flights_df  = build_flight_features(flights_df)
+    flights_df = build_flight_features(flights_df)
     airports_df = build_airport_features(airports_df)
     aircraft_df = build_aircraft_features(aircraft_df)
-    clima_df    = build_clima_features(clima_df)
+    clima_df = build_clima_features(clima_df)
 
-    flight_X,  _  = scale_features(flights_df,  FLIGHT_FEAT_COLS)
-    airport_X, _  = scale_features(airports_df, AIRPORT_FEAT_COLS)
+    flight_X, _ = scale_features(flights_df, FLIGHT_FEAT_COLS)
+    airport_X, _ = scale_features(airports_df, AIRPORT_FEAT_COLS)
     aircraft_X, _ = scale_features(aircraft_df, AIRCRAFT_FEAT_COLS)
-    clima_X, _    = scale_features(clima_df,     CLIMA_FEAT_COLS)
+    clima_X, _ = scale_features(clima_df, CLIMA_FEAT_COLS)
 
     # ── Target (z-score) ────────────────────────────────────────────────
     y_raw = flights_df[TARGET_COL].values.astype(np.float32)
@@ -554,39 +644,53 @@ def build_hetero_graph(extractor: GraphExtractor, sample=None, since=None, until
     data = HeteroData()
 
     # Nós
-    data["flight"].x  = torch.tensor(flight_X,   dtype=torch.float)
-    data["flight"].y  = torch.tensor(y_norm,      dtype=torch.float)
-    data["flight"].y_raw  = torch.tensor(y_raw,   dtype=torch.float)  # para denormalizar
+    data["flight"].x = torch.tensor(flight_X, dtype=torch.float)
+    data["flight"].y = torch.tensor(y_norm, dtype=torch.float)
+    data["flight"].y_raw = torch.tensor(y_raw, dtype=torch.float)  # para denormalizar
     data["flight"].y_mean = y_mean
-    data["flight"].y_std  = y_std
-    data["flight"].flight_ids = list(flights_df["flight_id"])   # para debug
+    data["flight"].y_std = y_std
+    data["flight"].flight_ids = list(flights_df["flight_id"])  # para debug
 
     # new_mask: True para voos primarios (no periodo), False para ancoras
     if primary_flight_ids is not None:
         new_mask_list = [fid in primary_flight_ids for fid in flights_df["flight_id"]]
         data["flight"].new_mask = torch.tensor(new_mask_list, dtype=torch.bool)
         n_primary = sum(new_mask_list)
-        n_anchor  = len(new_mask_list) - n_primary
+        n_anchor = len(new_mask_list) - n_primary
         print(f"    new_mask: {n_primary} voos primarios + {n_anchor} ancoras")
 
-    data["airport"].x   = torch.tensor(airport_X,  dtype=torch.float)
+    data["airport"].x = torch.tensor(airport_X, dtype=torch.float)
     data["airport"].icao = list(airports_df["icao_code"])
 
-    data["aircraft"].x  = torch.tensor(aircraft_X, dtype=torch.float)
-    data["aircraft"].node_keys      = list(aircraft_df["node_key"])
+    data["aircraft"].x = torch.tensor(aircraft_X, dtype=torch.float)
+    data["aircraft"].node_keys = list(aircraft_df["node_key"])
     data["aircraft"].equipment_icao = list(aircraft_df["equipment_icao"])
 
-    data["clima"].x     = torch.tensor(clima_X,    dtype=torch.float)
+    data["clima"].x = torch.tensor(clima_X, dtype=torch.float)
     data["clima"].clima_ids = list(clima_df["clima_id"])
 
     # Arestas
-    data["flight", "ORIGIN",             "airport"].edge_index  = edge_tensor(origin_edges,      flight_idx, airport_idx)
-    data["flight", "DESTINATION",        "airport"].edge_index  = edge_tensor(dest_edges,         flight_idx, airport_idx)
-    data["flight", "NEXT_LEG",           "flight"].edge_index   = edge_tensor(next_leg_edges,     flight_idx, flight_idx)
-    data["flight", "NEXT_ROTATION",      "flight"].edge_index   = edge_tensor(next_rot_edges,     flight_idx, flight_idx)
-    data["flight", "ASSIGNED_TO",        "aircraft"].edge_index = edge_tensor(assigned_edges,     flight_idx, aircraft_idx)
-    data["flight", "HAS_ORIGIN_WEATHER", "clima"].edge_index    = edge_tensor(has_weather_edges,  flight_idx, clima_idx)
-    data["clima",  "OBSERVED_AT",        "airport"].edge_index  = edge_tensor(observed_edges,     clima_idx,  airport_idx)
+    data["flight", "ORIGIN", "airport"].edge_index = edge_tensor(
+        origin_edges, flight_idx, airport_idx
+    )
+    data["flight", "DESTINATION", "airport"].edge_index = edge_tensor(
+        dest_edges, flight_idx, airport_idx
+    )
+    data["flight", "NEXT_LEG", "flight"].edge_index = edge_tensor(
+        next_leg_edges, flight_idx, flight_idx
+    )
+    data["flight", "NEXT_ROTATION", "flight"].edge_index = edge_tensor(
+        next_rot_edges, flight_idx, flight_idx
+    )
+    data["flight", "ASSIGNED_TO", "aircraft"].edge_index = edge_tensor(
+        assigned_edges, flight_idx, aircraft_idx
+    )
+    data["flight", "HAS_ORIGIN_WEATHER", "clima"].edge_index = edge_tensor(
+        has_weather_edges, flight_idx, clima_idx
+    )
+    data["clima", "OBSERVED_AT", "airport"].edge_index = edge_tensor(
+        observed_edges, clima_idx, airport_idx
+    )
 
     data = ToUndirected()(data)
     return data
@@ -595,6 +699,7 @@ def build_hetero_graph(extractor: GraphExtractor, sample=None, since=None, until
 # ═══════════════════════════════════════════════════════════════════════════
 #  Stats helper
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 def print_stats(data: HeteroData):
     print("\n------------ Estatisticas do Grafo ------------")
@@ -606,13 +711,14 @@ def print_stats(data: HeteroData):
         print(f"  {ntype:12s}  {n:>8} nos  x  {f} features")
 
     y = data["flight"].y
-    print(f"\n  Target (flight.y) - normalizado:")
-    print(f"    min={y.min():.2f}  max={y.max():.2f}  "
-          f"mean={y.mean():.4f}  std={y.std():.4f}")
+    print("\n  Target (flight.y) - normalizado:")
+    print(f"    min={y.min():.2f}  max={y.max():.2f}  mean={y.mean():.4f}  std={y.std():.4f}")
     y_raw = data["flight"].y_raw
-    print(f"  Target (flight.y_raw) - minutos brutos:")
-    print(f"    min={y_raw.min():.1f}  max={y_raw.max():.1f}  "
-          f"mean={y_raw.mean():.1f}  std={y_raw.std():.1f}")
+    print("  Target (flight.y_raw) - minutos brutos:")
+    print(
+        f"    min={y_raw.min():.1f}  max={y_raw.max():.1f}  "
+        f"mean={y_raw.mean():.1f}  std={y_raw.std():.1f}"
+    )
 
     print("\nArestas:")
     for etype in data.edge_types:
@@ -631,47 +737,87 @@ def print_stats(data: HeteroData):
 # ═══════════════════════════════════════════════════════════════════════════
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--stats", action="store_true",
-                        help="Imprime estatísticas do grafo após construção")
-    parser.add_argument("--output", default=OUTPUT_PATH,
-                        help=f"Caminho de saída (padrão: {OUTPUT_PATH})")
-    parser.add_argument("--sample", type=int, default=None,
-                        help="Amostrar N voos (para PoC rápida, ex: --sample 50000)")
-    parser.add_argument("--since", type=str, default=None,
-                        help="Data inicial inclusiva (YYYY-MM-DD), ex: --since 2025-01-01")
-    parser.add_argument("--until", type=str, default=None,
-                        help="Data final exclusiva (YYYY-MM-DD), ex: --until 2025-07-01")
-    parser.add_argument("--filter-airports", action="store_true",
-                        help="Filtra voos onde origem E destino estao em MAJOR_AIRPORTS (~25 principais BR)")
-    parser.add_argument("--airline", type=str, default=None,
-                        help="Companhias aereas ICAO separadas por virgula (ex: GLO,TAM,AZU)")
-    parser.add_argument("--domestic-only", action="store_true",
-                        help="Somente voos domesticos (origem e destino com prefixo ICAO 'SB')")
-    parser.add_argument("--international-only", action="store_true",
-                        help="Somente voos internacionais (pelo menos um aeroporto fora do Brasil)")
-    parser.add_argument("--equipment", type=str, default=None,
-                        help="Tipos de aeronave ICAO separados por virgula (ex: B738,A320)")
-    parser.add_argument("--status", type=str, default=None,
-                        help="Status dos voos separados por virgula (ex: Realizado,Cancelado)")
+    parser.add_argument(
+        "--stats", action="store_true", help="Imprime estatísticas do grafo após construção"
+    )
+    parser.add_argument(
+        "--output", default=OUTPUT_PATH, help=f"Caminho de saída (padrão: {OUTPUT_PATH})"
+    )
+    parser.add_argument(
+        "--sample",
+        type=int,
+        default=None,
+        help="Amostrar N voos (para PoC rápida, ex: --sample 50000)",
+    )
+    parser.add_argument(
+        "--since",
+        type=str,
+        default=None,
+        help="Data inicial inclusiva (YYYY-MM-DD), ex: --since 2025-01-01",
+    )
+    parser.add_argument(
+        "--until",
+        type=str,
+        default=None,
+        help="Data final exclusiva (YYYY-MM-DD), ex: --until 2025-07-01",
+    )
+    parser.add_argument(
+        "--filter-airports",
+        action="store_true",
+        help="Filtra voos onde origem E destino estao em MAJOR_AIRPORTS (~25 principais BR)",
+    )
+    parser.add_argument(
+        "--airline",
+        type=str,
+        default=None,
+        help="Companhias aereas ICAO separadas por virgula (ex: GLO,TAM,AZU)",
+    )
+    parser.add_argument(
+        "--domestic-only",
+        action="store_true",
+        help="Somente voos domesticos (origem e destino com prefixo ICAO 'SB')",
+    )
+    parser.add_argument(
+        "--international-only",
+        action="store_true",
+        help="Somente voos internacionais (pelo menos um aeroporto fora do Brasil)",
+    )
+    parser.add_argument(
+        "--equipment",
+        type=str,
+        default=None,
+        help="Tipos de aeronave ICAO separados por virgula (ex: B738,A320)",
+    )
+    parser.add_argument(
+        "--status",
+        type=str,
+        default=None,
+        help="Status dos voos separados por virgula (ex: Realizado,Cancelado)",
+    )
     args = parser.parse_args()
 
     if args.domestic_only and args.international_only:
         parser.error("--domestic-only e --international-only sao mutuamente exclusivos.")
 
-    airports        = MAJOR_AIRPORTS if args.filter_airports else None
-    airlines        = set(args.airline.split(",")) if args.airline else None
+    airports = MAJOR_AIRPORTS if args.filter_airports else None
+    airlines = set(args.airline.split(",")) if args.airline else None
     equipment_types = set(args.equipment.split(",")) if args.equipment else None
-    status_list     = set(args.status.split(",")) if args.status else None
+    status_list = set(args.status.split(",")) if args.status else None
 
     extractor = GraphExtractor()
     try:
-        data = build_hetero_graph(extractor, sample=args.sample,
-                                  since=args.since, until=args.until,
-                                  airports=airports, airlines=airlines,
-                                  domestic_only=args.domestic_only,
-                                  international_only=args.international_only,
-                                  equipment_types=equipment_types,
-                                  status_list=status_list)
+        data = build_hetero_graph(
+            extractor,
+            sample=args.sample,
+            since=args.since,
+            until=args.until,
+            airports=airports,
+            airlines=airlines,
+            domestic_only=args.domestic_only,
+            international_only=args.international_only,
+            equipment_types=equipment_types,
+            status_list=status_list,
+        )
     finally:
         extractor.close()
 
